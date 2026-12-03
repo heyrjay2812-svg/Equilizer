@@ -17,6 +17,7 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <application
+        android:name=".MotionApplication"
         android:allowBackup="true"
         android:banner="@drawable/img_tv_banner_1796271718661"
         android:dataExtractionRules="@xml/data_extraction_rules"

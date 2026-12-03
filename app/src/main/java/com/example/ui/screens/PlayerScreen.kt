@@ -2,7 +2,6 @@ package com.example.ui.screens
 
 import android.app.Activity
 import android.graphics.SurfaceTexture
-import android.view.Surface
 import android.view.TextureView
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -128,7 +127,6 @@ fun PlayerScreen(
     var osdInteractionTick by remember { mutableIntStateOf(0) }
     var showMemcDialog by remember { mutableStateOf(false) }
     var showTracksDialog by remember { mutableStateOf(false) }
-    var outputSurfaceRef by remember { mutableStateOf<Surface?>(null) }
     val playPauseFocus = remember { FocusRequester() }
 
     LaunchedEffect(Unit) {
@@ -143,8 +141,7 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(cfg.targetFps, cfg.autoSwitchRefreshRate, cfg.enabled, outputSurfaceRef) {
-        val surf = outputSurfaceRef ?: return@LaunchedEffect
+    LaunchedEffect(cfg.targetFps, cfg.autoSwitchRefreshRate, cfg.enabled) {
         val targetHz = if (cfg.enabled && cfg.targetFps != MemcTargetFps.SOURCE) {
             cfg.targetFps.fps
         } else {
@@ -152,7 +149,7 @@ fun PlayerScreen(
         }
         DisplayRefreshRateHelper.applyRefreshRatePreference(
             activity = activity,
-            outputSurface = surf,
+            outputSurface = null,
             targetFps = targetHz,
             autoSwitch = cfg.autoSwitchRefreshRate,
         )
@@ -160,9 +157,7 @@ fun PlayerScreen(
 
     DisposableEffect(player) {
         onDispose {
-            player.glRenderer.detachOutputSurface()
-            outputSurfaceRef?.release()
-            outputSurfaceRef = null
+            player.detachOutputSurfaceTexture()
         }
     }
 
@@ -232,13 +227,10 @@ fun PlayerScreen(
                             width: Int,
                             height: Int,
                         ) {
-                            val surf = Surface(surfaceTexture)
-                            outputSurfaceRef?.release()
-                            outputSurfaceRef = surf
-                            player.glRenderer.attachOutputSurface(
-                                surface = surf,
-                                width = width.coerceAtLeast(1280),
-                                height = height.coerceAtLeast(720),
+                            player.attachOutputSurfaceTexture(
+                                surfaceTexture = surfaceTexture,
+                                width = width.coerceAtLeast(1),
+                                height = height.coerceAtLeast(1),
                             )
                         }
 
@@ -247,13 +239,11 @@ fun PlayerScreen(
                             width: Int,
                             height: Int,
                         ) {
-                            player.glRenderer.updateOutputSize(width, height)
+                            player.updateOutputSurfaceSize(width.coerceAtLeast(1), height.coerceAtLeast(1))
                         }
 
                         override fun onSurfaceTextureDestroyed(surfaceTexture: SurfaceTexture): Boolean {
-                            player.glRenderer.detachOutputSurface()
-                            outputSurfaceRef?.release()
-                            outputSurfaceRef = null
+                            player.detachOutputSurfaceTexture()
                             return true
                         }
 
@@ -481,7 +471,6 @@ fun PlayerScreen(
                             if (cfg.enabled) ElectricBlue else SubtleBorder,
                             RoundedCornerShape(12.dp),
                         )
-                        .focusable()
                         .clickable {
                             osdInteractionTick++
                             showMemcDialog = true

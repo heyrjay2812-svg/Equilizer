@@ -6,6 +6,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.CrashDiagnostics
 import com.example.data.MemcPreferencesStore
 import com.example.data.SavedStreamEntry
 import com.example.memc.DisplayRefreshRateHelper
@@ -48,6 +49,7 @@ data class MotionTvUiState(
     val telemetry: MemcTelemetry = MemcTelemetry(),
     val displayReport: DisplayRefreshReport = DisplayRefreshReport(),
     val statusBanner: String? = null,
+    val lastCrashLog: String? = null,
 )
 
 class MotionTvViewModel(application: Application) : AndroidViewModel(application) {
@@ -55,7 +57,9 @@ class MotionTvViewModel(application: Application) : AndroidViewModel(application
     private val store = MemcPreferencesStore(application)
     val player = MotionVideoPlayer(application)
 
-    private val _uiState = MutableStateFlow(MotionTvUiState())
+    private val _uiState = MutableStateFlow(
+        MotionTvUiState(lastCrashLog = CrashDiagnostics.getLastCrashLog(application)),
+    )
     val uiState: StateFlow<MotionTvUiState> = _uiState.asStateFlow()
 
     private var lastSavedResumeMs = 0L
@@ -268,6 +272,11 @@ class MotionTvViewModel(application: Application) : AndroidViewModel(application
 
     fun showInfoBanner(msg: String) {
         setBanner(msg)
+    }
+
+    fun dismissCrashLog() {
+        CrashDiagnostics.clearLastCrashLog(getApplication())
+        _uiState.update { it.copy(lastCrashLog = null) }
     }
 
     private fun setBanner(msg: String) {

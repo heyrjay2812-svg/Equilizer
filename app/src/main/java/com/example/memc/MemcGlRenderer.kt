@@ -11,6 +11,7 @@ import android.opengl.GLES20
 import android.opengl.Matrix
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Looper
 import android.os.Process
 import android.util.Log
 import android.view.Choreographer
@@ -27,19 +28,25 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Dedicated OpenGL ES 3.0 / 2.0 real-time MEMC video compositor & motion-interpolation engine.
- * Automatically uses OpenGL ES 3.0 on modern devices and falls back seamlessly to OpenGL ES 2.0
- * on Mali-450 / Mi Box / legacy Android TV boxes and budget phones.
+ * Lazy OpenGL ES 3.0 / 2.0 real-time MEMC video compositor & motion-interpolation engine.
+ * - Initializes EGL/GL ONLY when a playback surface attaches (zero startup overhead on Browser screen).
+ * - Uses Main-Looper Choreographer VSync ticks coalesced to the dedicated GL thread.
+ * - Safely owns & releases attached output Surfaces after EGL teardown to avoid native use-after-free.
+ * - Signals [onGlPipelineFailed] if any GPU/driver rejects EGL/OES textures so playback falls back cleanly.
  */
 class MemcGlRenderer(
     private val onDecoderSurfaceAvailable: (Surface) -> Unit,
+    private val onGlPipelineFailed: () -> Unit = {},
 ) {
     private val _telemetry = MutableStateFlow(MemcTelemetry())
     val telemetry: StateFlow<MemcTelemetry> = _telemetry.asStateFlow()
+
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     @Volatile private var config = MemcConfig()
     @Volatile private var calibrationModeActive = true
@@ -51,19 +58,21 @@ class MemcGlRenderer(
 
     private var thread: HandlerThread? = null
     private var handler: Handler? = null
-    private var choreographer: Choreographer? = null
-    private var running = false
+    @Volatile private var released = false
+    @Volatile private var vsyncActive = false
+    private val tickPending = AtomicBoolean(false)
+    @Volatile private var pendingFrameTimeNs = 0L
 
-    // EGL
+    // EGL (no pbuffer required; bound directly when windowSurface attaches)
     private var eglDisplay: EGLDisplay = EGL14.EGL_NO_DISPLAY
     private var eglContext: EGLContext = EGL14.EGL_NO_CONTEXT
     private var eglConfig: EGLConfig? = null
     private var isEs3Context = false
-    private var pbufferSurface: EGLSurface = EGL14.EGL_NO_SURFACE
     private var windowSurface: EGLSurface = EGL14.EGL_NO_SURFACE
-    private var outputSurface: Surface? = null
+    private var ownedOutputSurface: Surface? = null
     private var outputWidth = 1280
     private var outputHeight = 720
+    private var glInitFailed = false
 
     // Decoder input
     private var oesTexId = 0
@@ -106,33 +115,35 @@ class MemcGlRenderer(
     private var gpuTimeAccumMs = 0f
     private var gpuTimeSamples = 0
 
-    private val frameCallback = object : Choreographer.FrameCallback {
+    private val renderTickRunnable = Runnable {
+        tickPending.set(false)
+        if (released || glInitFailed) return@Runnable
+        runCatching { renderTick(pendingFrameTimeNs) }
+            .onFailure { Log.w(TAG, "renderTick recovered: ${it.message}") }
+    }
+
+    private val mainVsyncCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
-            if (!running) return
-            runCatching { renderTick(frameTimeNanos) }
-                .onFailure { Log.w(TAG, "renderTick recovered: ${it.message}") }
-            if (running) {
-                choreographer?.postFrameCallback(this)
+            if (!vsyncActive || released || glInitFailed) return
+            pendingFrameTimeNs = frameTimeNanos
+            if (tickPending.compareAndSet(false, true)) {
+                handler?.post(renderTickRunnable)
+            }
+            if (vsyncActive && !released && !glInitFailed) {
+                Choreographer.getInstance().postFrameCallback(this)
             }
         }
     }
 
-    fun start() {
-        if (thread != null) return
+    @Synchronized
+    private fun ensureGlThread(): Handler? {
+        if (released) return null
+        handler?.let { return it }
         val ht = HandlerThread("MemcGlThread", Process.THREAD_PRIORITY_DISPLAY).apply { start() }
-        thread = ht
         val h = Handler(ht.looper)
+        thread = ht
         handler = h
-        running = true
-        h.post {
-            runCatching {
-                initEglAndGl()
-                choreographer = Choreographer.getInstance()
-                choreographer?.postFrameCallback(frameCallback)
-            }.onFailure { err ->
-                Log.e(TAG, "EGL/GL init failed safely: ${err.message}", err)
-            }
-        }
+        return h
     }
 
     fun updateConfig(next: MemcConfig) {
@@ -165,14 +176,30 @@ class MemcGlRenderer(
     }
 
     fun attachOutputSurface(surface: Surface, width: Int, height: Int) {
-        handler?.post {
+        if (released) {
+            runCatching { surface.release() }
+            return
+        }
+        val h = ensureGlThread() ?: run {
+            runCatching { surface.release() }
+            return
+        }
+        glInitFailed = false
+        h.post {
             runCatching {
-                destroyWindowSurface()
-                outputSurface = surface
+                destroyWindowSurfaceAndReleaseOwned()
+                ownedOutputSurface = surface
                 outputWidth = width.coerceAtLeast(1)
                 outputHeight = height.coerceAtLeast(1)
-                createWindowSurface()
-            }.onFailure { Log.w(TAG, "attachOutputSurface error: ${it.message}") }
+                if (!ensureEglInitialized() || !createWindowSurface()) {
+                    handleGlFailure()
+                } else {
+                    startVsyncLoop()
+                }
+            }.onFailure { err ->
+                Log.e(TAG, "attachOutputSurface failed: ${err.message}", err)
+                handleGlFailure()
+            }
         }
     }
 
@@ -184,111 +211,135 @@ class MemcGlRenderer(
     }
 
     fun detachOutputSurface() {
+        stopVsyncLoop()
         val h = handler ?: return
         val latch = CountDownLatch(1)
         val posted = h.post {
-            runCatching {
-                destroyWindowSurface()
-                outputSurface = null
-            }
+            runCatching { destroyWindowSurfaceAndReleaseOwned() }
             latch.countDown()
         }
         if (posted) {
-            runCatching { latch.await(150, TimeUnit.MILLISECONDS) }
+            runCatching { latch.await(400, TimeUnit.MILLISECONDS) }
         }
     }
 
     fun release() {
-        running = false
+        released = true
+        stopVsyncLoop()
         val h = handler ?: return
-        h.post {
+        h.removeCallbacksAndMessages(null)
+        val latch = CountDownLatch(1)
+        val posted = h.post {
             runCatching {
-                choreographer?.removeFrameCallback(frameCallback)
                 releaseGlAndEgl()
                 thread?.quitSafely()
             }
+            latch.countDown()
+        }
+        if (posted) {
+            runCatching { latch.await(300, TimeUnit.MILLISECONDS) }
         }
         thread = null
         handler = null
     }
 
-    private fun initEglAndGl() {
-        eglDisplay = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
-        if (eglDisplay == EGL14.EGL_NO_DISPLAY) return
-        val version = IntArray(2)
-        if (!EGL14.eglInitialize(eglDisplay, version, 0, version, 1)) return
-
-        eglConfig = chooseBestEglConfig() ?: return
-
-        // Try ES 3.0 first, then fall back cleanly to ES 2.0 (Mi Box Mali-450 / legacy TV boxes)
-        val ctx3 = EGL14.eglCreateContext(
-            eglDisplay,
-            eglConfig,
-            EGL14.EGL_NO_CONTEXT,
-            intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE),
-            0,
-        )
-        if (ctx3 != EGL14.EGL_NO_CONTEXT) {
-            eglContext = ctx3
-            isEs3Context = true
-        } else {
-            EGL14.eglGetError() // clear error
-            val ctx2 = EGL14.eglCreateContext(
-                eglDisplay,
-                eglConfig,
-                EGL14.EGL_NO_CONTEXT,
-                intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE),
-                0,
-            )
-            if (ctx2 == EGL14.EGL_NO_CONTEXT) return
-            eglContext = ctx2
-            isEs3Context = false
-        }
-
-        val pbAttribs = intArrayOf(
-            EGL14.EGL_WIDTH, 16,
-            EGL14.EGL_HEIGHT, 16,
-            EGL14.EGL_NONE,
-        )
-        pbufferSurface = EGL14.eglCreatePbufferSurface(eglDisplay, eglConfig, pbAttribs, 0)
-        if (pbufferSurface != EGL14.EGL_NO_SURFACE) {
-            EGL14.eglMakeCurrent(eglDisplay, pbufferSurface, pbufferSurface, eglContext)
-        } else {
-            // Some embedded drivers forbid pbuffer; defer makeCurrent until windowSurface attaches
-            EGL14.eglGetError()
-        }
-
-        // Only finish GL object creation once a context is current
-        if (pbufferSurface != EGL14.EGL_NO_SURFACE) {
-            initGlObjects()
-        }
-
-        if (outputSurface != null && outputSurface!!.isValid) {
-            createWindowSurface()
+    private fun startVsyncLoop() {
+        if (vsyncActive || released || glInitFailed) return
+        vsyncActive = true
+        mainHandler.post {
+            if (vsyncActive && !released && !glInitFailed) {
+                runCatching {
+                    val ch = Choreographer.getInstance()
+                    ch.removeFrameCallback(mainVsyncCallback)
+                    ch.postFrameCallback(mainVsyncCallback)
+                }
+            }
         }
     }
 
-    private fun chooseBestEglConfig(): EGLConfig? {
+    private fun stopVsyncLoop() {
+        vsyncActive = false
+        mainHandler.post {
+            runCatching {
+                Choreographer.getInstance().removeFrameCallback(mainVsyncCallback)
+            }
+        }
+    }
+
+    private fun handleGlFailure() {
+        glInitFailed = true
+        stopVsyncLoop()
+        runCatching { destroyWindowSurfaceAndReleaseOwned() }
+        mainHandler.post { onGlPipelineFailed() }
+    }
+
+    private fun ensureEglInitialized(): Boolean {
+        if (eglContext != EGL14.EGL_NO_CONTEXT && eglDisplay != EGL14.EGL_NO_DISPLAY && eglConfig != null) {
+            return true
+        }
+        eglDisplay = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+        if (eglDisplay == EGL14.EGL_NO_DISPLAY) return false
+        val version = IntArray(2)
+        if (!EGL14.eglInitialize(eglDisplay, version, 0, version, 1)) return false
+
+        // Prefer an ES 3.0 capable config first when available, then fall back to ES 2.0
+        val es3Config = chooseBestEglConfig(EGL_OPENGL_ES3_BIT_KHR)
+        if (es3Config != null) {
+            val ctx3 = EGL14.eglCreateContext(
+                eglDisplay,
+                es3Config,
+                EGL14.EGL_NO_CONTEXT,
+                intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE),
+                0,
+            )
+            if (ctx3 != EGL14.EGL_NO_CONTEXT) {
+                eglConfig = es3Config
+                eglContext = ctx3
+                isEs3Context = true
+                return true
+            }
+            EGL14.eglGetError()
+        }
+
+        val es2Config = chooseBestEglConfig(EGL14.EGL_OPENGL_ES2_BIT) ?: return false
+        val ctx2 = EGL14.eglCreateContext(
+            eglDisplay,
+            es2Config,
+            EGL14.EGL_NO_CONTEXT,
+            intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE),
+            0,
+        )
+        if (ctx2 == EGL14.EGL_NO_CONTEXT) {
+            EGL14.eglGetError()
+            return false
+        }
+        eglConfig = es2Config
+        eglContext = ctx2
+        isEs3Context = false
+        return true
+    }
+
+    private fun chooseBestEglConfig(renderableBit: Int): EGLConfig? {
         val candidates = listOf(
             intArrayOf(
-                EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+                EGL14.EGL_RENDERABLE_TYPE, renderableBit,
                 EGL14.EGL_RED_SIZE, 8,
                 EGL14.EGL_GREEN_SIZE, 8,
                 EGL14.EGL_BLUE_SIZE, 8,
                 EGL14.EGL_ALPHA_SIZE, 8,
-                EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT or EGL14.EGL_PBUFFER_BIT,
+                EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT,
                 EGL14.EGL_NONE,
             ),
             intArrayOf(
-                EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+                EGL14.EGL_RENDERABLE_TYPE, renderableBit,
                 EGL14.EGL_RED_SIZE, 8,
                 EGL14.EGL_GREEN_SIZE, 8,
                 EGL14.EGL_BLUE_SIZE, 8,
-                EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT or EGL14.EGL_PBUFFER_BIT,
+                EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT,
                 EGL14.EGL_NONE,
             ),
             intArrayOf(
-                EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+                EGL14.EGL_RENDERABLE_TYPE, renderableBit,
                 EGL14.EGL_RED_SIZE, 5,
                 EGL14.EGL_GREEN_SIZE, 6,
                 EGL14.EGL_BLUE_SIZE, 5,
@@ -304,43 +355,59 @@ class MemcGlRenderer(
             ) {
                 return configs[0]
             }
+            EGL14.eglGetError()
         }
         return null
     }
 
-    private fun initGlObjects() {
-        if (quadVbo != 0) return
+    private fun initGlObjects(): Boolean {
+        if (quadVbo != 0) return progOesCopy != 0
         setupQuadAndShaders()
+        if (progOesCopy == 0) {
+            return false
+        }
         setupFbos()
         setupDecoderSurfaceTexture()
+        return decoderSurface != null
     }
 
-    private fun createWindowSurface() {
-        val surf = outputSurface ?: return
-        val cfg = eglConfig ?: return
-        if (!surf.isValid || eglDisplay == EGL14.EGL_NO_DISPLAY || eglContext == EGL14.EGL_NO_CONTEXT) return
+    private fun createWindowSurface(): Boolean {
+        val surf = ownedOutputSurface ?: return false
+        val cfg = eglConfig ?: return false
+        if (!surf.isValid || eglDisplay == EGL14.EGL_NO_DISPLAY || eglContext == EGL14.EGL_NO_CONTEXT) {
+            return false
+        }
         val attribs = intArrayOf(EGL14.EGL_NONE)
         windowSurface = EGL14.eglCreateWindowSurface(eglDisplay, cfg, surf, attribs, 0)
-        if (windowSurface != EGL14.EGL_NO_SURFACE) {
-            if (EGL14.eglMakeCurrent(eglDisplay, windowSurface, windowSurface, eglContext)) {
-                EGL14.eglSwapInterval(eglDisplay, 1)
-                initGlObjects()
-            }
+        if (windowSurface == EGL14.EGL_NO_SURFACE) {
+            EGL14.eglGetError()
+            return false
         }
-    }
-
-    private fun destroyWindowSurface() {
-        if (eglDisplay != EGL14.EGL_NO_DISPLAY && eglContext != EGL14.EGL_NO_CONTEXT) {
-            if (pbufferSurface != EGL14.EGL_NO_SURFACE) {
-                EGL14.eglMakeCurrent(eglDisplay, pbufferSurface, pbufferSurface, eglContext)
-            } else {
-                EGL14.eglMakeCurrent(eglDisplay, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
-            }
-        }
-        if (windowSurface != EGL14.EGL_NO_SURFACE && eglDisplay != EGL14.EGL_NO_DISPLAY) {
+        if (!EGL14.eglMakeCurrent(eglDisplay, windowSurface, windowSurface, eglContext)) {
+            EGL14.eglGetError()
             EGL14.eglDestroySurface(eglDisplay, windowSurface)
             windowSurface = EGL14.EGL_NO_SURFACE
+            return false
         }
+        runCatching { EGL14.eglSwapInterval(eglDisplay, 1) }
+        return initGlObjects()
+    }
+
+    private fun destroyWindowSurfaceAndReleaseOwned() {
+        if (eglDisplay != EGL14.EGL_NO_DISPLAY) {
+            EGL14.eglMakeCurrent(
+                eglDisplay,
+                EGL14.EGL_NO_SURFACE,
+                EGL14.EGL_NO_SURFACE,
+                EGL14.EGL_NO_CONTEXT,
+            )
+            if (windowSurface != EGL14.EGL_NO_SURFACE) {
+                EGL14.eglDestroySurface(eglDisplay, windowSurface)
+                windowSurface = EGL14.EGL_NO_SURFACE
+            }
+        }
+        runCatching { ownedOutputSurface?.release() }
+        ownedOutputSurface = null
     }
 
     private fun setupQuadAndShaders() {
@@ -405,7 +472,7 @@ class MemcGlRenderer(
         GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE, maxTexArr, 0)
         val maxTex = maxTexArr[0].takeIf { it >= 256 } ?: 2048
 
-        // Use lightweight 720p FBO on ES 2.0 / Mali-450 devices for high frame rates
+        // Lightweight FBO resolution on ES 2.0 / Mali-450 devices for steady frame pacing
         val targetW = if (isEs3Context) 960 else 640
         val targetH = if (isEs3Context) 540 else 360
         fboW = targetW.coerceAtMost(maxTex)
@@ -455,7 +522,6 @@ class MemcGlRenderer(
 
     private fun configureRgbaTex(texId: Int, w: Int, h: Int) {
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
-        // Use GL_RGBA as both internalformat and format for universal ES 2.0 + ES 3.0 compatibility
         GLES20.glTexImage2D(
             GLES20.GL_TEXTURE_2D,
             0,
@@ -477,6 +543,7 @@ class MemcGlRenderer(
         val tex = IntArray(1)
         GLES20.glGenTextures(1, tex, 0)
         oesTexId = tex[0]
+        if (oesTexId == 0) return
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTexId)
         GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
         GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
@@ -497,15 +564,19 @@ class MemcGlRenderer(
         if (windowSurface == EGL14.EGL_NO_SURFACE || eglDisplay == EGL14.EGL_NO_DISPLAY || eglContext == EGL14.EGL_NO_CONTEXT) {
             return
         }
+        val surfValid = ownedOutputSurface?.isValid == true
+        if (!surfValid) return
         if (!EGL14.eglMakeCurrent(eglDisplay, windowSurface, windowSurface, eglContext)) {
+            EGL14.eglGetError()
             return
         }
 
         val passStartNs = System.nanoTime()
         val cfg = config
+        val memcPipelineReady = fbosReady && progMotionEst != 0 && progMotionComp != 0
 
-        // Direct fallback if FBOs were unsupported on exotic GPU
-        if (!fbosReady) {
+        // Direct OES fallback if FBOs or motion shaders were unsupported on exotic GPU
+        if (!memcPipelineReady) {
             if (!calibrationModeActive && newVideoFramePending) {
                 newVideoFramePending = false
                 drawOesDirectToScreen()
@@ -820,21 +891,29 @@ class MemcGlRenderer(
     }
 
     private fun releaseGlAndEgl() {
-        decoderSurface?.release()
-        decoderSurfaceTexture?.release()
-        destroyWindowSurface()
+        runCatching { decoderSurface?.release() }
+        decoderSurface = null
+        runCatching { decoderSurfaceTexture?.release() }
+        decoderSurfaceTexture = null
+        destroyWindowSurfaceAndReleaseOwned()
         if (eglDisplay != EGL14.EGL_NO_DISPLAY) {
             EGL14.eglMakeCurrent(eglDisplay, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
-            if (pbufferSurface != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(eglDisplay, pbufferSurface)
             if (eglContext != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(eglDisplay, eglContext)
             EGL14.eglTerminate(eglDisplay)
         }
         eglDisplay = EGL14.EGL_NO_DISPLAY
         eglContext = EGL14.EGL_NO_CONTEXT
-        pbufferSurface = EGL14.EGL_NO_SURFACE
+        eglConfig = null
+        quadVbo = 0
+        progOesCopy = 0
+        progCalibration = 0
+        progMotionEst = 0
+        progMotionComp = 0
+        fbosReady = false
     }
 
     companion object {
         private const val TAG = "MemcGlRenderer"
+        private const val EGL_OPENGL_ES3_BIT_KHR = 0x0040
     }
 }

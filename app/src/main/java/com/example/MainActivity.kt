@@ -3,6 +3,7 @@ package com.example
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -56,7 +57,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+        )
         if (intent?.action == Intent.ACTION_VIEW) {
             incomingVideoUri = intent.data
         }
@@ -229,6 +233,52 @@ fun MotionTvApp(
                     style = MaterialTheme.typography.titleMedium,
                     color = TextPrimary,
                 )
+            }
+        }
+
+        val crashLog = state.lastCrashLog
+        if (crashLog != null && !showSplash && state.screenMode == ScreenMode.BROWSER) {
+            val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+            androidx.compose.ui.window.Dialog(onDismissRequest = viewModel::dismissCrashLog) {
+                Column(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(com.example.ui.theme.DeepSurface)
+                        .border(1.5.dp, com.example.ui.theme.PeakRed, RoundedCornerShape(16.dp))
+                        .padding(18.dp),
+                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "PREVIOUS SESSION DIAGNOSTIC",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = com.example.ui.theme.PeakRed,
+                    )
+                    Text(
+                        text = crashLog.take(700),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextPrimary,
+                    )
+                    androidx.compose.foundation.layout.Row(
+                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                    ) {
+                        com.example.ui.components.TvActionButton(
+                            label = "Copy",
+                            onClick = {
+                                clipboard.setText(androidx.compose.ui.text.AnnotatedString(crashLog))
+                                viewModel.showInfoBanner("Diagnostic trace copied")
+                            },
+                            modifier = Modifier.weight(1f),
+                            tag = "crash_diag_copy",
+                        )
+                        com.example.ui.components.TvActionButton(
+                            label = "Dismiss",
+                            active = true,
+                            onClick = viewModel::dismissCrashLog,
+                            modifier = Modifier.weight(1f),
+                            tag = "crash_diag_dismiss",
+                        )
+                    }
+                }
             }
         }
 

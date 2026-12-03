@@ -101,64 +101,72 @@ class MemcPreferencesStore(private val context: Context) {
     }
 
     suspend fun saveConfig(config: MemcConfig) {
-        context.memcDataStore.edit { prefs ->
-            prefs[Keys.ENABLED] = config.enabled
-            prefs[Keys.PRESET] = config.preset.name
-            prefs[Keys.TARGET_FPS] = config.targetFps.name
-            prefs[Keys.DE_JUDDER] = config.deJudder
-            prefs[Keys.DE_BLUR] = config.deBlur
-            prefs[Keys.SEARCH_RADIUS] = config.motionSearchRadius
-            prefs[Keys.SCENE_CUT] = config.sceneCutThreshold
-            prefs[Keys.CLEAR_MOTION_BFI] = config.clearMotionBfi
-            prefs[Keys.SPLIT_COMPARE] = config.splitComparison
-            prefs[Keys.AUTO_REFRESH] = config.autoSwitchRefreshRate
-            prefs[Keys.SHOW_HUD] = config.showTelemetryHud
+        runCatching {
+            context.memcDataStore.edit { prefs ->
+                prefs[Keys.ENABLED] = config.enabled
+                prefs[Keys.PRESET] = config.preset.name
+                prefs[Keys.TARGET_FPS] = config.targetFps.name
+                prefs[Keys.DE_JUDDER] = config.deJudder
+                prefs[Keys.DE_BLUR] = config.deBlur
+                prefs[Keys.SEARCH_RADIUS] = config.motionSearchRadius
+                prefs[Keys.SCENE_CUT] = config.sceneCutThreshold
+                prefs[Keys.CLEAR_MOTION_BFI] = config.clearMotionBfi
+                prefs[Keys.SPLIT_COMPARE] = config.splitComparison
+                prefs[Keys.AUTO_REFRESH] = config.autoSwitchRefreshRate
+                prefs[Keys.SHOW_HUD] = config.showTelemetryHud
+            }
         }
     }
 
     suspend fun saveCustomUrl(url: String) {
-        context.memcDataStore.edit { prefs ->
-            prefs[Keys.LAST_CUSTOM_URL] = url
+        runCatching {
+            context.memcDataStore.edit { prefs ->
+                prefs[Keys.LAST_CUSTOM_URL] = url
+            }
         }
     }
 
     suspend fun saveResumePosition(videoUrl: String, positionMs: Long) {
-        context.memcDataStore.edit { prefs ->
-            val currentRaw = prefs[Keys.RESUME_MAP_JSON].orEmpty()
-            val obj = runCatching { JSONObject(currentRaw) }.getOrElse { JSONObject() }
-            if (positionMs <= 2_000L) {
-                obj.remove(videoUrl)
-            } else {
-                obj.put(videoUrl, positionMs)
+        runCatching {
+            context.memcDataStore.edit { prefs ->
+                val currentRaw = prefs[Keys.RESUME_MAP_JSON].orEmpty()
+                val obj = runCatching { JSONObject(currentRaw) }.getOrElse { JSONObject() }
+                if (positionMs <= 2_000L) {
+                    obj.remove(videoUrl)
+                } else {
+                    obj.put(videoUrl, positionMs)
+                }
+                prefs[Keys.RESUME_MAP_JSON] = obj.toString()
             }
-            prefs[Keys.RESUME_MAP_JSON] = obj.toString()
         }
     }
 
     suspend fun addSavedItem(entry: SavedStreamEntry) {
-        context.memcDataStore.edit { prefs ->
-            val currentRaw = prefs[Keys.SAVED_ITEMS_JSON].orEmpty()
-            val arr = runCatching { JSONArray(currentRaw) }.getOrElse { JSONArray() }
-            val filtered = mutableListOf<SavedStreamEntry>()
-            filtered += entry
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                val u = o.optString("url")
-                if (u.isNotBlank() && u != entry.url && filtered.size < 20) {
-                    filtered += SavedStreamEntry(u, o.optString("title", u), o.optBoolean("isLocal", false))
+        runCatching {
+            context.memcDataStore.edit { prefs ->
+                val currentRaw = prefs[Keys.SAVED_ITEMS_JSON].orEmpty()
+                val arr = runCatching { JSONArray(currentRaw) }.getOrElse { JSONArray() }
+                val filtered = mutableListOf<SavedStreamEntry>()
+                filtered += entry
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val u = o.optString("url")
+                    if (u.isNotBlank() && u != entry.url && filtered.size < 20) {
+                        filtered += SavedStreamEntry(u, o.optString("title", u), o.optBoolean("isLocal", false))
+                    }
                 }
+                val out = JSONArray()
+                filtered.forEach { item ->
+                    out.put(
+                        JSONObject().apply {
+                            put("url", item.url)
+                            put("title", item.title)
+                            put("isLocal", item.isLocal)
+                        },
+                    )
+                }
+                prefs[Keys.SAVED_ITEMS_JSON] = out.toString()
             }
-            val out = JSONArray()
-            filtered.forEach { item ->
-                out.put(
-                    JSONObject().apply {
-                        put("url", item.url)
-                        put("title", item.title)
-                        put("isLocal", item.isLocal)
-                    },
-                )
-            }
-            prefs[Keys.SAVED_ITEMS_JSON] = out.toString()
         }
     }
 }

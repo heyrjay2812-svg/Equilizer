@@ -1,6 +1,7 @@
 package com.example.player
 
 import android.content.Context
+import android.graphics.SurfaceTexture
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -57,6 +58,28 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+
+private object FfmpegBridge {
+    private val attempted = AtomicBoolean(false)
+    @Volatile
+    private var available: Boolean = false
+
+    fun ensureInitializedSync(): Boolean {
+        if (attempted.compareAndSet(false, true)) {
+            available = runCatching {
+                FfmpegLibrary.setLibraries("avutil", "swresample", "swscale", "avcodec", "media3ext")
+                FfmpegLibrary.isAvailable()
+            }.getOrElse { err ->
+                Log.w("FfmpegBridge", "FFmpeg native init skipped: ${err.message}")
+                false
+            }
+        }
+        return available
+    }
+
+    fun isReady(): Boolean = available
+}
 
 @OptIn(UnstableApi::class)
 private class SafeNextRenderersFactory(
@@ -132,17 +155,14 @@ class MotionVideoPlayer(context: Context) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    private val ffmpegReady: Boolean = runCatching {
-        // Explicit topological order prevents dlopen failures on Android 7/8 TV boxes (e.g. Mi Box)
-        FfmpegLibrary.setLibraries("avutil", "swresample", "swscale", "avcodec", "media3ext")
-        FfmpegLibrary.isAvailable()
-    }.getOrDefault(false)
-
-    private val _playback = MutableStateFlow(PlaybackSnapshot(ffmpegAvailable = ffmpegReady))
+    private val _playback = MutableStateFlow(PlaybackSnapshot(ffmpegAvailable = FfmpegBridge.isReady()))
     val playback: StateFlow<PlaybackSnapshot> = _playback.asStateFlow()
 
     private var activeItem: VideoCatalogItem = BuiltInVideos.CALIBRATION_24
     private var decoderSurface: Surface? = null
+    private var activeOutputSurfaceTexture: SurfaceTexture? = null
+    private var fallbackDirectSurface: Surface? = null
+    private var useDirectSurfaceFallback: Boolean = false
     private var positionPollJob: Job? = null
     private var calibrationPlaying = false
     private var currentTracksSnapshot: Tracks = Tracks.EMPTY
@@ -150,36 +170,96 @@ class MotionVideoPlayer(context: Context) {
     private var preferFfmpegDecoder: Boolean = false
     private var autoFallbackAttemptedForItem: Boolean = false
 
-    private val okHttpClient = OkHttpClient.Builder()
-        .followRedirects(true)
-        .followSslRedirects(true)
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .build()
+    private val okHttpClient by lazy {
+        OkHttpClient.Builder()
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .build()
+    }
 
     val glRenderer = MemcGlRenderer(
         onDecoderSurfaceAvailable = { surface ->
             mainHandler.post {
                 decoderSurface = surface
-                runCatching { exoPlayer.setVideoSurface(surface) }
+                if (!useDirectSurfaceFallback) {
+                    runCatching { exoPlayer?.setVideoSurface(surface) }
+                }
+            }
+        },
+        onGlPipelineFailed = {
+            mainHandler.post {
+                if (!useDirectSurfaceFallback) {
+                    useDirectSurfaceFallback = true
+                    attachDirectFallbackSurfaceLocked()
+                }
             }
         },
     )
 
     val telemetry: StateFlow<MemcTelemetry> = glRenderer.telemetry
 
-    private var exoPlayer: ExoPlayer = createExoPlayer(preferFfmpeg = false)
+    private var exoPlayer: ExoPlayer? = null
 
     init {
-        glRenderer.start()
+        // Warm FFmpeg native libs asynchronously after first UI frames settle
+        scope.launch(Dispatchers.IO) {
+            delay(1_200L)
+            val ready = FfmpegBridge.ensureInitializedSync()
+            _playback.update { it.copy(ffmpegAvailable = ready) }
+        }
         startPositionPolling()
     }
 
-    private fun createExoPlayer(
-        preferFfmpeg: Boolean,
+    fun attachOutputSurfaceTexture(surfaceTexture: SurfaceTexture, width: Int, height: Int) {
+        activeOutputSurfaceTexture = surfaceTexture
+        if (useDirectSurfaceFallback) {
+            attachDirectFallbackSurfaceLocked()
+            return
+        }
+        val glSurface = runCatching { Surface(surfaceTexture) }.getOrNull()
+        if (glSurface == null) {
+            useDirectSurfaceFallback = true
+            attachDirectFallbackSurfaceLocked()
+            return
+        }
+        glRenderer.attachOutputSurface(glSurface, width, height)
+    }
+
+    fun updateOutputSurfaceSize(width: Int, height: Int) {
+        if (!useDirectSurfaceFallback) {
+            glRenderer.updateOutputSize(width, height)
+        }
+    }
+
+    fun detachOutputSurfaceTexture() {
+        runCatching { exoPlayer?.clearVideoSurface() }
+        glRenderer.detachOutputSurface()
+        runCatching { fallbackDirectSurface?.release() }
+        fallbackDirectSurface = null
+        activeOutputSurfaceTexture = null
+    }
+
+    private fun attachDirectFallbackSurfaceLocked() {
+        val st = activeOutputSurfaceTexture ?: return
+        runCatching {
+            fallbackDirectSurface?.release()
+            val surf = Surface(st)
+            fallbackDirectSurface = surf
+            exoPlayer?.setVideoSurface(surf)
+        }
+    }
+
+    private fun ensureExoPlayer(
+        preferFfmpeg: Boolean = preferFfmpegDecoder,
         savedTrackParams: TrackSelectionParameters? = null,
-        savedSpeed: Float = 1.0f,
+        savedSpeed: Float = _playback.value.playbackSpeed,
     ): ExoPlayer {
+        exoPlayer?.let { return it }
+        val ffmpegReady = FfmpegBridge.ensureInitializedSync()
+        _playback.update { it.copy(ffmpegAvailable = ffmpegReady) }
+
         val renderersFactory = SafeNextRenderersFactory(appContext, ffmpegReady)
             .setExtensionRendererMode(
                 when {
@@ -227,8 +307,10 @@ class MotionVideoPlayer(context: Context) {
                 if (savedSpeed != 1.0f) {
                     playbackParameters = PlaybackParameters(savedSpeed)
                 }
-                decoderSurface?.let { setVideoSurface(it) }
+                val activeSurface = if (useDirectSurfaceFallback) fallbackDirectSurface else decoderSurface
+                activeSurface?.let { setVideoSurface(it) }
                 addListener(playerListener)
+                exoPlayer = this
             }
     }
 
@@ -241,18 +323,19 @@ class MotionVideoPlayer(context: Context) {
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (isCalibrationItem()) return
+            val p = exoPlayer ?: return
             if (playbackState == Player.STATE_READY && pendingResumeMs > 2_000L) {
-                val dur = exoPlayer.duration.takeIf { it != C.TIME_UNSET } ?: 0L
+                val dur = p.duration.takeIf { it != C.TIME_UNSET } ?: 0L
                 if (dur > 0L && pendingResumeMs < dur - 5_000L) {
-                    exoPlayer.seekTo(pendingResumeMs)
+                    p.seekTo(pendingResumeMs)
                 }
                 pendingResumeMs = 0L
             }
             _playback.update {
                 it.copy(
                     isBuffering = playbackState == Player.STATE_BUFFERING,
-                    durationMs = exoPlayer.duration.takeIf { d -> d != C.TIME_UNSET } ?: 0L,
-                    positionMs = exoPlayer.currentPosition.coerceAtLeast(0L),
+                    durationMs = p.duration.takeIf { d -> d != C.TIME_UNSET } ?: 0L,
+                    positionMs = p.currentPosition.coerceAtLeast(0L),
                 )
             }
         }
@@ -337,10 +420,14 @@ class MotionVideoPlayer(context: Context) {
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            if (!isCalibrationItem() && !preferFfmpegDecoder && !autoFallbackAttemptedForItem && ffmpegReady) {
+            val p = exoPlayer
+            if (!isCalibrationItem() && !preferFfmpegDecoder && !autoFallbackAttemptedForItem && FfmpegBridge.isReady()) {
                 autoFallbackAttemptedForItem = true
-                val resumeAt = exoPlayer.currentPosition.coerceAtLeast(pendingResumeMs)
-                rebuildPlayerAndPrepare(preferFfmpeg = true, startPosMs = resumeAt)
+                val resumeAt = p?.currentPosition?.coerceAtLeast(pendingResumeMs) ?: pendingResumeMs
+                // Defer release/rebuild outside the active ExoPlayer listener callback
+                mainHandler.post {
+                    rebuildPlayerAndPrepare(preferFfmpeg = true, startPosMs = resumeAt)
+                }
                 return
             }
             _playback.update {
@@ -370,31 +457,35 @@ class MotionVideoPlayer(context: Context) {
         if (preferFfmpegDecoder == prefer) return
         preferFfmpegDecoder = prefer
         _playback.update { it.copy(preferFfmpegDecoder = prefer) }
-        if (!isCalibrationItem() && exoPlayer.playbackState != Player.STATE_IDLE) {
-            val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+        val p = exoPlayer
+        if (!isCalibrationItem() && p != null && p.playbackState != Player.STATE_IDLE) {
+            val pos = p.currentPosition.coerceAtLeast(0L)
             rebuildPlayerAndPrepare(preferFfmpeg = prefer, startPosMs = pos)
         }
     }
 
     private fun rebuildPlayerAndPrepare(preferFfmpeg: Boolean, startPosMs: Long) {
         val oldPlayer = exoPlayer
-        val oldParams = oldPlayer.trackSelectionParameters
+        val oldParams = oldPlayer?.trackSelectionParameters
         val oldSpeed = _playback.value.playbackSpeed
-        val shouldPlay = oldPlayer.playWhenReady
-        oldPlayer.removeListener(playerListener)
-        oldPlayer.clearVideoSurface()
-        oldPlayer.release()
+        val shouldPlay = oldPlayer?.playWhenReady ?: true
+        oldPlayer?.apply {
+            removeListener(playerListener)
+            clearVideoSurface()
+            release()
+        }
+        exoPlayer = null
 
         preferFfmpegDecoder = preferFfmpeg
-        exoPlayer = createExoPlayer(
+        val nextPlayer = ensureExoPlayer(
             preferFfmpeg = preferFfmpeg,
             savedTrackParams = oldParams,
             savedSpeed = oldSpeed,
         )
         pendingResumeMs = startPosMs
-        exoPlayer.setMediaItem(MediaItem.fromUri(Uri.parse(activeItem.url)))
-        exoPlayer.prepare()
-        exoPlayer.playWhenReady = shouldPlay
+        nextPlayer.setMediaItem(MediaItem.fromUri(Uri.parse(activeItem.url)))
+        nextPlayer.prepare()
+        nextPlayer.playWhenReady = shouldPlay
         _playback.update {
             it.copy(
                 preferFfmpegDecoder = preferFfmpeg,
@@ -409,8 +500,10 @@ class MotionVideoPlayer(context: Context) {
         autoFallbackAttemptedForItem = false
         if (isCalibrationItem()) {
             pendingResumeMs = 0L
-            exoPlayer.pause()
-            exoPlayer.clearMediaItems()
+            exoPlayer?.apply {
+                pause()
+                clearMediaItems()
+            }
             calibrationPlaying = true
             glRenderer.setCalibrationMode(
                 active = true,
@@ -435,10 +528,12 @@ class MotionVideoPlayer(context: Context) {
         } else {
             pendingResumeMs = startPositionMs
             glRenderer.setCalibrationMode(active = false, sourceFps = item.nominalFps, playing = false)
-            decoderSurface?.let { exoPlayer.setVideoSurface(it) }
-            exoPlayer.setMediaItem(MediaItem.fromUri(Uri.parse(item.url)))
-            exoPlayer.prepare()
-            exoPlayer.playWhenReady = true
+            val p = ensureExoPlayer(preferFfmpeg = preferFfmpegDecoder)
+            val activeSurface = if (useDirectSurfaceFallback) fallbackDirectSurface else decoderSurface
+            activeSurface?.let { p.setVideoSurface(it) }
+            p.setMediaItem(MediaItem.fromUri(Uri.parse(item.url)))
+            p.prepare()
+            p.playWhenReady = true
             _playback.update {
                 it.copy(
                     isPlaying = true,
@@ -446,7 +541,7 @@ class MotionVideoPlayer(context: Context) {
                     isAudioOnly = false,
                     activeCues = emptyList(),
                     errorMessage = null,
-                    videoCodec = if (ffmpegReady) "Media3 + FFmpeg" else "Media3 Hardware",
+                    videoCodec = if (FfmpegBridge.isReady()) "Media3 + FFmpeg" else "Media3 Hardware",
                 )
             }
         }
@@ -458,7 +553,7 @@ class MotionVideoPlayer(context: Context) {
             glRenderer.setCalibrationMode(active = true, sourceFps = activeItem.nominalFps, playing = false)
             _playback.update { it.copy(isPlaying = false) }
         } else {
-            exoPlayer.pause()
+            exoPlayer?.pause()
         }
     }
 
@@ -472,48 +567,53 @@ class MotionVideoPlayer(context: Context) {
             )
             _playback.update { it.copy(isPlaying = calibrationPlaying) }
         } else {
-            if (exoPlayer.isPlaying) {
-                exoPlayer.pause()
+            val p = exoPlayer ?: return
+            if (p.isPlaying) {
+                p.pause()
             } else {
-                exoPlayer.play()
+                p.play()
             }
         }
     }
 
     fun seekBy(deltaMs: Long) {
         if (isCalibrationItem()) return
-        val dur = exoPlayer.duration.takeIf { it != C.TIME_UNSET } ?: Long.MAX_VALUE
-        val next = (exoPlayer.currentPosition + deltaMs).coerceIn(0L, dur)
-        exoPlayer.seekTo(next)
+        val p = exoPlayer ?: return
+        val dur = p.duration.takeIf { it != C.TIME_UNSET } ?: Long.MAX_VALUE
+        val next = (p.currentPosition + deltaMs).coerceIn(0L, dur)
+        p.seekTo(next)
         _playback.update { it.copy(positionMs = next) }
     }
 
     fun seekTo(positionMs: Long) {
         if (isCalibrationItem()) return
-        val dur = exoPlayer.duration.takeIf { it != C.TIME_UNSET } ?: Long.MAX_VALUE
+        val p = exoPlayer ?: return
+        val dur = p.duration.takeIf { it != C.TIME_UNSET } ?: Long.MAX_VALUE
         val next = positionMs.coerceIn(0L, dur)
-        exoPlayer.seekTo(next)
+        p.seekTo(next)
         _playback.update { it.copy(positionMs = next) }
     }
 
     fun setPlaybackSpeed(speed: Float) {
         val clamped = speed.coerceIn(0.25f, 2.0f)
         if (!isCalibrationItem()) {
-            exoPlayer.playbackParameters = PlaybackParameters(clamped)
+            exoPlayer?.playbackParameters = PlaybackParameters(clamped)
         }
         _playback.update { it.copy(playbackSpeed = clamped) }
     }
 
     fun selectAudioTrack(option: MediaTrackOption) {
+        val p = exoPlayer ?: return
         val group = currentTracksSnapshot.groups.getOrNull(option.groupIndex) ?: return
-        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+        p.trackSelectionParameters = p.trackSelectionParameters
             .buildUpon()
             .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, option.trackIndex))
             .build()
     }
 
     fun selectSubtitleTrack(option: MediaTrackOption?) {
-        val builder = exoPlayer.trackSelectionParameters.buildUpon()
+        val p = exoPlayer ?: return
+        val builder = p.trackSelectionParameters.buildUpon()
         if (option == null) {
             builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
             _playback.update { it.copy(activeCues = emptyList()) }
@@ -522,21 +622,22 @@ class MotionVideoPlayer(context: Context) {
             builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
             builder.setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, option.trackIndex))
         }
-        exoPlayer.trackSelectionParameters = builder.build()
+        p.trackSelectionParameters = builder.build()
     }
 
     private fun startPositionPolling() {
         positionPollJob?.cancel()
         positionPollJob = scope.launch {
             while (isActive) {
-                if (!isCalibrationItem() && exoPlayer.playbackState != Player.STATE_IDLE) {
-                    val dur = exoPlayer.duration.takeIf { it != C.TIME_UNSET } ?: 0L
-                    val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                val p = exoPlayer
+                if (!isCalibrationItem() && p != null && p.playbackState != Player.STATE_IDLE) {
+                    val dur = p.duration.takeIf { it != C.TIME_UNSET } ?: 0L
+                    val pos = p.currentPosition.coerceAtLeast(0L)
                     _playback.update {
                         it.copy(
                             positionMs = pos,
                             durationMs = dur,
-                            isPlaying = exoPlayer.isPlaying,
+                            isPlaying = p.isPlaying,
                         )
                     }
                 }
@@ -587,9 +688,15 @@ class MotionVideoPlayer(context: Context) {
 
     fun release() {
         positionPollJob?.cancel()
-        exoPlayer.removeListener(playerListener)
-        exoPlayer.clearVideoSurface()
-        exoPlayer.release()
+        exoPlayer?.apply {
+            removeListener(playerListener)
+            clearVideoSurface()
+            release()
+        }
+        exoPlayer = null
         glRenderer.release()
+        runCatching { fallbackDirectSurface?.release() }
+        fallbackDirectSurface = null
+        activeOutputSurfaceTexture = null
     }
 }

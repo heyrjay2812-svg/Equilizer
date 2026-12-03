@@ -84,14 +84,14 @@ fun MotionSplashOverlay(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
-                    Brush.radialGradient(
+                    Brush.verticalGradient(
                         colors = listOf(
-                            NeonViolet.copy(alpha = 0.25f),
+                            NeonViolet.copy(alpha = 0.22f),
+                            ObsidianBlack,
                             ObsidianBlack,
                         ),
                     ),
                 )
-                .focusable()
                 .clickable(onClick = onDismiss)
                 .onPreviewKeyEvent { ev ->
                     if (ev.type == KeyEventType.KeyDown) {

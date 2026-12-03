@@ -1,0 +1,6 @@
+{
+  "name": "Raissa Equalizer",
+  "description": "Advanced Android TV and mobile audio equalizer, virtual 3D surround sound, Super Echo, and multi-channel spatializer by Raissa Raj Parwar.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

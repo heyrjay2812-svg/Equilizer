@@ -149,16 +149,17 @@ class MotionTvViewModel(application: Application) : AndroidViewModel(application
         runCatching {
             app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        val title = resolveDisplayName(uri) ?: "Local Video"
+        val title = resolveDisplayName(uri) ?: "Local Media"
         val url = uri.toString()
+        val isAudio = isLikelyAudioFile(title, url)
         val item = VideoCatalogItem(
             id = "saved_${url.hashCode()}",
             title = title,
-            subtitle = "Local device video",
+            subtitle = if (isAudio) "Local audio file" else "Local device video",
             url = url,
             sourceType = VideoSourceType.LOCAL_FILE,
             nominalFps = 24f,
-            badge = "LOCAL",
+            badge = if (isAudio) "AUDIO" else "LOCAL",
         )
         viewModelScope.launch {
             store.addSavedItem(SavedStreamEntry(url = url, title = title, isLocal = true))
@@ -245,6 +246,10 @@ class MotionTvViewModel(application: Application) : AndroidViewModel(application
     fun seekTo(posMs: Long) = player.seekTo(posMs)
     fun setPlaybackSpeed(speed: Float) = player.setPlaybackSpeed(speed)
     fun setAspectMode(mode: VideoAspectMode) = player.setAspectMode(mode)
+    fun setPreferFfmpegDecoder(prefer: Boolean) {
+        player.setPreferFfmpegDecoder(prefer)
+        setBanner(if (prefer) "Decoder: Prefer FFmpeg Software" else "Decoder: Auto (HW + FFmpeg)")
+    }
     fun selectAudioTrack(option: MediaTrackOption) = player.selectAudioTrack(option)
     fun selectSubtitleTrack(option: MediaTrackOption?) = player.selectSubtitleTrack(option)
 
@@ -285,6 +290,13 @@ class MotionTvViewModel(application: Application) : AndroidViewModel(application
                 if (c.moveToFirst()) c.getString(0) else null
             }
     }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/')
+
+    private fun isLikelyAudioFile(title: String, url: String): Boolean {
+        val ext = (title.substringAfterLast('.', "") + " " + url.substringAfterLast('.', ""))
+            .lowercase()
+        val audioExts = listOf("mp3", "flac", "wav", "ogg", "opus", "aac", "ac3", "eac3", "dts", "m4a", "wma", "alac", "amr")
+        return audioExts.any { e -> ext.contains(e) }
+    }
 
     override fun onCleared() {
         super.onCleared()

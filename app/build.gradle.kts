@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.raissaequalizer.rxpqzt"
     minSdk = 24
     targetSdk = 36
-    versionCode = 5
-    versionName = "2.1.0"
+    versionCode = 6
+    versionName = "2.2.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -106,6 +106,11 @@ dependencies {
   implementation(libs.androidx.media3.exoplayer)
   implementation(libs.androidx.media3.exoplayer.dash)
   implementation(libs.androidx.media3.exoplayer.hls)
+  implementation(libs.androidx.media3.exoplayer.rtsp)
+  implementation(libs.androidx.media3.exoplayer.smoothstreaming)
+  implementation(libs.androidx.media3.datasource.okhttp)
+  implementation(libs.androidx.media3.extractor)
+  implementation(libs.nextlib.media3ext)
   implementation(libs.androidx.navigation.compose)
   // implementation(libs.androidx.room.ktx)
   // implementation(libs.androidx.room.runtime)
@@ -127,7 +132,7 @@ dependencies {
   implementation(libs.kotlinx.coroutines.core)
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
-  // implementation(libs.okhttp)
+  implementation(libs.okhttp)
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)

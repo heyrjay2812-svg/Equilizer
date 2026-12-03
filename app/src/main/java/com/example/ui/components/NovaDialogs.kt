@@ -257,6 +257,7 @@ fun TracksAndPlaybackDialog(
     playback: PlaybackSnapshot,
     onSelectAspectMode: (VideoAspectMode) -> Unit,
     onSelectSpeed: (Float) -> Unit,
+    onSelectPreferFfmpeg: (Boolean) -> Unit,
     onSelectAudioTrack: (MediaTrackOption) -> Unit,
     onSelectSubtitleTrack: (MediaTrackOption?) -> Unit,
     onDismiss: () -> Unit,
@@ -334,6 +335,35 @@ fun TracksAndPlaybackDialog(
                         tag = "speed_${spd}",
                     )
                 }
+            }
+
+            Text(
+                text = if (playback.ffmpegAvailable) {
+                    "DECODER ENGINE (FFMPEG READY)"
+                } else {
+                    "DECODER ENGINE"
+                },
+                style = MaterialTheme.typography.labelLarge,
+                color = TextSecondary,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TvActionButton(
+                    label = "Auto (HW + FFmpeg)",
+                    active = !playback.preferFfmpegDecoder,
+                    onClick = { onSelectPreferFfmpeg(false) },
+                    modifier = Modifier.weight(1f),
+                    tag = "decoder_auto",
+                )
+                TvActionButton(
+                    label = "Prefer FFmpeg SW",
+                    active = playback.preferFfmpegDecoder,
+                    onClick = { onSelectPreferFfmpeg(true) },
+                    modifier = Modifier.weight(1f),
+                    tag = "decoder_ffmpeg",
+                )
             }
 
             Text(
@@ -415,7 +445,7 @@ fun AddStreamUrlDialog(
                 color = TextPrimary,
             )
             Text(
-                text = "Paste an MP4, MKV, HLS (.m3u8), or DASH (.mpd) video URL to stream with real-time 120 FPS MEMC.",
+                text = "Paste any video or audio URL: MP4, MKV, AVI, TS, WebM, FLV, HLS (.m3u8), DASH (.mpd), SmoothStreaming (.ism), RTSP (rtsp://), FLAC, AC3, DTS, Opus, or MP3.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary,
             )

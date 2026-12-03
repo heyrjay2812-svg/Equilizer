@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Compare
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
@@ -37,6 +38,8 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -110,6 +113,7 @@ fun PlayerScreen(
     onSeekTo: (Long) -> Unit,
     onSetAspectMode: (VideoAspectMode) -> Unit,
     onSetPlaybackSpeed: (Float) -> Unit,
+    onSelectPreferFfmpeg: (Boolean) -> Unit,
     onSelectAudioTrack: (MediaTrackOption) -> Unit,
     onSelectSubtitleTrack: (MediaTrackOption?) -> Unit,
     modifier: Modifier = Modifier,
@@ -261,6 +265,57 @@ fun PlayerScreen(
                 .fillMaxSize()
                 .testTag("memc_video_surface"),
         )
+
+        // Nova Audio-Only Now Playing Stage (for FLAC, MP3, AC3, DTS, Opus, OGG, WAV, M4A)
+        if (pb.isAudioOnly) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 28.dp)
+                    .widthIn(max = 520.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(ObsidianBlack.copy(alpha = 0.88f))
+                    .border(1.5.dp, ElectricBlue.copy(alpha = 0.55f), RoundedCornerShape(22.dp))
+                    .padding(28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(ElectricBlue.copy(alpha = 0.16f))
+                        .border(1.5.dp, ElectricBlue, RoundedCornerShape(18.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Audiotrack,
+                        contentDescription = "Audio Playback",
+                        tint = ElectricBlue,
+                        modifier = Modifier.size(38.dp),
+                    )
+                }
+                Text(
+                    text = state.activeVideo.title,
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = TextPrimary,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = pb.audioCodec,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = ElectricBlue,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    text = if (pb.ffmpegAvailable) "Media3 + FFmpeg Audio Pipeline" else "Media3 Audio Pipeline",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TextSecondary,
+                )
+            }
+        }
 
         // Live Subtitles Overlay (positioned cleanly above bottom OSD)
         if (pb.activeCues.isNotEmpty()) {
@@ -624,6 +679,7 @@ fun PlayerScreen(
                 playback = pb,
                 onSelectAspectMode = onSetAspectMode,
                 onSelectSpeed = onSetPlaybackSpeed,
+                onSelectPreferFfmpeg = onSelectPreferFfmpeg,
                 onSelectAudioTrack = onSelectAudioTrack,
                 onSelectSubtitleTrack = onSelectSubtitleTrack,
                 onDismiss = {

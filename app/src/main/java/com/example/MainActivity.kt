@@ -134,7 +134,7 @@ fun MotionTvApp(
                     NovaBrowserScreen(
                         state = state,
                         onSelectVideo = viewModel::openPlayerForVideo,
-                        onOpenLocalVideo = { openVideoLauncher.launch(arrayOf("video/*")) },
+                        onOpenLocalVideo = { openVideoLauncher.launch(arrayOf("*/*")) },
                         onOpenStreamDialog = { showAddStreamDialog = true },
                         onOpenMemcDialog = { showBrowserMemcDialog = true },
                         onSelectFilter = viewModel::setFilter,
@@ -158,6 +158,7 @@ fun MotionTvApp(
                     onSeekTo = viewModel::seekTo,
                     onSetAspectMode = viewModel::setAspectMode,
                     onSetPlaybackSpeed = viewModel::setPlaybackSpeed,
+                    onSelectPreferFfmpeg = viewModel::setPreferFfmpegDecoder,
                     onSelectAudioTrack = viewModel::selectAudioTrack,
                     onSelectSubtitleTrack = viewModel::selectSubtitleTrack,
                 )

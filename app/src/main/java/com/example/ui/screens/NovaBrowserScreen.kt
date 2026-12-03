@@ -136,7 +136,7 @@ fun NovaBrowserScreen(
                                     color = TextPrimary,
                                 )
                                 Text(
-                                    text = "Simple TV Video Player • MEMC up to 120 FPS",
+                                    text = "All Video & Audio Formats • MEMC up to 120 FPS",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = TextSecondary,
                                 )
@@ -349,7 +349,7 @@ private fun BrowserActionButtons(
 ) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         TvActionButton(
-            label = "Open Video",
+            label = "Open Media",
             icon = Icons.Default.FolderOpen,
             onClick = onOpenLocalVideo,
             tag = "browser_open_local",

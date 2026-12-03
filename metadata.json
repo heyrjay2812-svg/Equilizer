@@ -1,6 +1,6 @@
 {
-  "name": "Raissa Equalizer",
-  "description": "Android TV and mobile spatial audio processor featuring Stereo Widening (Lite/Pro/Pro Max), 3D Virtualizers, and DTX-style 2.0-to-9.1 Super Surround by Raissa Raj Parwar.",
+  "name": "MotionTV 120",
+  "description": "Android TV and mobile video player with real-time GPU MEMC optical-flow motion interpolation up to 120 FPS.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

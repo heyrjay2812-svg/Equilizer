@@ -3,7 +3,6 @@ package com.example.ui.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,27 +28,19 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Headphones
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.SpatialAudioOff
-import androidx.compose.material.icons.filled.SurroundSound
+import androidx.compose.material.icons.filled.DisplaySettings
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -62,6 +53,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.NavDestination
+import com.example.ui.theme.ActiveGreen
 import com.example.ui.theme.DeepPurple
 import com.example.ui.theme.DeepSurface
 import com.example.ui.theme.ElectricBlue
@@ -72,138 +64,29 @@ import com.example.ui.theme.SubtleBorder
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
-import kotlin.math.max
+import com.example.ui.theme.WarningAmber
 
 fun iconForDestination(dest: NavDestination): ImageVector = when (dest) {
-    NavDestination.HOME -> Icons.Default.Home
-    NavDestination.STEREO_WIDENING -> Icons.Default.SpatialAudioOff
-    NavDestination.VIRTUALIZER -> Icons.Default.Headphones
-    NavDestination.SUPER_SURROUND_91 -> Icons.Default.SurroundSound
-    NavDestination.SETTINGS -> Icons.Default.Settings
+    NavDestination.PLAYER -> Icons.Default.PlayCircle
+    NavDestination.LIBRARY -> Icons.Default.Movie
+    NavDestination.MEMC_STUDIO -> Icons.Default.Tune
+    NavDestination.DISPLAY_INFO -> Icons.Default.DisplaySettings
 }
 
 @Composable
-fun SpectrumVisualizerPanel(
-    bins: List<Float>,
-    statusLabel: String,
-    engineEnabled: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val peakCaps = remember { mutableStateListOf<Float>().apply { repeat(24) { add(0.05f) } } }
-
-    LaunchedEffect(bins) {
-        for (i in 0 until minOf(bins.size, peakCaps.size)) {
-            val v = bins[i]
-            if (v >= peakCaps[i]) {
-                peakCaps[i] = v
-            } else {
-                peakCaps[i] = max(v, peakCaps[i] - 0.025f)
-            }
-        }
-    }
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(
-                Brush.verticalGradient(
-                    listOf(Color(0xFF0E1324), ObsidianBlack),
-                ),
-            )
-            .border(1.dp, SubtleBorder, RoundedCornerShape(18.dp))
-            .padding(16.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(if (engineEnabled) ElectricBlue else TextMuted),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "LIVE SPATIAL SPECTRUM",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = ElectricBlue,
-                )
-            }
-            Text(
-                text = statusLabel,
-                style = MaterialTheme.typography.labelMedium,
-                color = TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-
-        Spacer(Modifier.height(12.dp))
-
-        Canvas(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(104.dp),
-        ) {
-            val count = bins.size.coerceAtLeast(1)
-            val gap = 6.dp.toPx()
-            val barW = ((size.width - gap * (count - 1)) / count).coerceAtLeast(4f)
-            val gradient = Brush.verticalGradient(
-                colors = listOf(ElectricBlue, NeonViolet, DeepPurple.copy(alpha = 0.7f)),
-            )
-
-            for (g in 1..3) {
-                val gy = size.height * (g / 4f)
-                drawLine(
-                    color = SubtleBorder.copy(alpha = 0.45f),
-                    start = Offset(0f, gy),
-                    end = Offset(size.width, gy),
-                    strokeWidth = 1.dp.toPx(),
-                )
-            }
-
-            for (i in 0 until count) {
-                val x = i * (barW + gap)
-                val level = if (engineEnabled) bins[i].coerceIn(0.03f, 1f) else 0.04f
-                val barH = size.height * level
-                drawRoundRect(
-                    brush = gradient,
-                    topLeft = Offset(x, size.height - barH),
-                    size = Size(barW, barH),
-                    cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
-                )
-
-                val capLevel = if (engineEnabled) peakCaps.getOrElse(i) { level }.coerceIn(0.04f, 1f) else 0.04f
-                val capY = (size.height - size.height * capLevel - 3.dp.toPx()).coerceAtLeast(0f)
-                drawRoundRect(
-                    color = ElectricBlue,
-                    topLeft = Offset(x, capY),
-                    size = Size(barW, 2.5.dp.toPx()),
-                    cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun RaissaTopBar(
+fun MotionTopBar(
     currentDestination: NavDestination,
-    engineEnabled: Boolean,
-    activeProfileSummary: String,
+    memcEnabled: Boolean,
+    targetFpsLabel: String,
     onBackClick: (() -> Unit)?,
-    onToggleEngine: () -> Unit,
+    onToggleMemc: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
             .statusBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+            .padding(horizontal = 20.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -222,10 +105,10 @@ fun RaissaTopBar(
             } else {
                 Image(
                     painter = painterResource(id = R.drawable.img_raissa_logo_1796271717447),
-                    contentDescription = "Raissa Equalizer Logo",
+                    contentDescription = "MotionTV 120 Logo",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(42.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .border(1.5.dp, ElectricBlue.copy(alpha = 0.65f), RoundedCornerShape(10.dp)),
                 )
@@ -233,18 +116,14 @@ fun RaissaTopBar(
             }
             Column {
                 Text(
-                    text = if (currentDestination == NavDestination.HOME) "RAISSA EQUALIZER" else currentDestination.title.uppercase(),
+                    text = if (currentDestination == NavDestination.PLAYER) "MOTION TV 120" else currentDestination.title.uppercase(),
                     style = MaterialTheme.typography.headlineMedium,
                     color = TextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = if (currentDestination == NavDestination.HOME) {
-                        "Stereo Widening • Virtualizer • 2.0 → 9.1 DTX Spatializer"
-                    } else {
-                        currentDestination.subtitle
-                    },
+                    text = currentDestination.subtitle,
                     style = MaterialTheme.typography.labelMedium,
                     color = TextSecondary,
                     maxLines = 1,
@@ -257,23 +136,41 @@ fun RaissaTopBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = ElevatedCard,
-                border = androidx.compose.foundation.BorderStroke(1.dp, SubtleBorder),
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(ElevatedCard)
+                    .border(
+                        1.dp,
+                        if (memcEnabled) ElectricBlue.copy(alpha = 0.55f) else SubtleBorder,
+                        RoundedCornerShape(999.dp),
+                    )
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
             ) {
-                Text(
-                    text = activeProfileSummary,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = NeonViolet,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(if (memcEnabled) ActiveGreen else WarningAmber),
+                    )
+                    Text(
+                        text = if (memcEnabled) "MEMC: $targetFpsLabel" else "MEMC: OFF",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (memcEnabled) ElectricBlue else TextMuted,
+                        maxLines = 1,
+                    )
+                }
             }
+
             TvActionButton(
-                label = if (engineEnabled) "DSP ON" else "DSP OFF",
-                onClick = onToggleEngine,
-                active = engineEnabled,
-                tag = "top_engine_toggle",
+                label = if (memcEnabled) "MEMC ON" else "MEMC OFF",
+                active = memcEnabled,
+                onClick = onToggleMemc,
+                tag = "master_memc_toggle",
             )
         }
     }
@@ -285,49 +182,92 @@ fun SideNavigationRail(
     onSelectDestination: (NavDestination) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    LazyColumn(
+    Surface(
+        color = DeepSurface,
         modifier = modifier
-            .width(240.dp)
+            .width(232.dp)
             .fillMaxHeight()
-            .background(DeepSurface)
-            .border(1.dp, SubtleBorder)
-            .padding(vertical = 12.dp, horizontal = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .border(1.dp, SubtleBorder),
     ) {
-        items(NavDestination.entries) { dest ->
-            val selected = dest == currentDestination
-            TvFocusCard(
-                onClick = { onSelectDestination(dest) },
-                selected = selected,
-                tag = "rail_${dest.route}",
-            ) { isFocused ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = iconForDestination(dest),
-                        contentDescription = dest.title,
-                        tint = when {
-                            isFocused -> ElectricBlue
-                            selected -> NeonViolet
-                            else -> TextSecondary
-                        },
-                        modifier = Modifier.size(22.dp),
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        text = dest.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = if (selected || isFocused) FontWeight.Bold else FontWeight.Medium,
-                        color = if (selected || isFocused) TextPrimary else TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            item {
+                Text(
+                    text = "ANDROID TV PLAYER",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextMuted,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+            items(NavDestination.entries) { dest ->
+                val selected = dest == currentDestination
+                TvFocusCard(
+                    onClick = { onSelectDestination(dest) },
+                    selected = selected,
+                    tag = "nav_${dest.route}",
+                ) { isFocused ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = iconForDestination(dest),
+                            contentDescription = dest.title,
+                            tint = when {
+                                isFocused -> ElectricBlue
+                                selected -> NeonViolet
+                                else -> TextSecondary
+                            },
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Text(
+                            text = dest.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = if (selected || isFocused) TextPrimary else TextSecondary,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+fun CompactBottomNavBar(
+    currentDestination: NavDestination,
+    onSelectDestination: (NavDestination) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(DeepSurface)
+            .border(1.dp, SubtleBorder)
+            .navigationBarsPadding()
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        NavDestination.entries.forEach { dest ->
+            val selected = dest == currentDestination
+            TvActionButton(
+                label = dest.title.substringBefore(' '),
+                icon = iconForDestination(dest),
+                active = selected,
+                onClick = { onSelectDestination(dest) },
+                modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+                tag = "bottom_nav_${dest.route}",
+            )
         }
     }
 }
@@ -337,29 +277,31 @@ fun RemoteHintFooter(modifier: Modifier = Modifier) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(DeepSurface.copy(alpha = 0.95f))
+            .background(DeepSurface)
             .navigationBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 8.dp),
+            .padding(horizontal = 20.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = "REMOTE:  ▲▼ Move   ◄► Adjust Slider (Hold = Fast)   OK Select / Reset   BACK Return",
+            text = "REMOTE: ▲▼ FOCUS  •  ◀▶ SEEK / ADJUST  •  OK SELECT  •  BACK MENU",
             style = MaterialTheme.typography.labelSmall,
             color = TextMuted,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
         )
         Text(
-            text = "RAISSA EQUALIZER • 9.1 DTX",
+            text = "MOTION TV 120  •  GPU MEMC",
             style = MaterialTheme.typography.labelSmall,
-            color = ElectricBlue.copy(alpha = 0.7f),
+            color = ElectricBlue.copy(alpha = 0.85f),
+            maxLines = 1,
         )
     }
 }
 
 @Composable
-fun SplashScreenOverlay(
+fun MotionSplashOverlay(
     visible: Boolean,
     onDismiss: () -> Unit,
 ) {
@@ -371,45 +313,53 @@ fun SplashScreenOverlay(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(ObsidianBlack)
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            NeonViolet.copy(alpha = 0.25f),
+                            ObsidianBlack,
+                        ),
+                    ),
+                )
                 .focusable()
+                .clickable(onClick = onDismiss)
                 .onPreviewKeyEvent { ev ->
-                    if (ev.type == KeyEventType.KeyUp) {
+                    if (ev.type == KeyEventType.KeyDown) {
                         onDismiss()
                         true
                     } else false
                 }
-                .clickable { onDismiss() }
                 .testTag("splash_overlay"),
             contentAlignment = Alignment.Center,
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier.padding(32.dp),
+            ) {
                 Image(
                     painter = painterResource(id = R.drawable.img_raissa_logo_1796271717447),
-                    contentDescription = "Raissa Equalizer Emblem",
+                    contentDescription = "MotionTV 120 Emblem",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .size(164.dp)
-                        .clip(RoundedCornerShape(32.dp))
-                        .border(2.dp, ElectricBlue.copy(alpha = 0.75f), RoundedCornerShape(32.dp)),
+                        .size(116.dp)
+                        .clip(RoundedCornerShape(24.dp))
+                        .border(2.dp, ElectricBlue, RoundedCornerShape(24.dp)),
                 )
-                Spacer(Modifier.height(24.dp))
                 Text(
-                    text = "RAISSA EQUALIZER",
-                    style = MaterialTheme.typography.displayMedium,
+                    text = "MOTION TV 120",
+                    style = MaterialTheme.typography.displayLarge,
                     color = TextPrimary,
                 )
-                Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "Developed by RAISSA RAJ PARWAR",
+                    text = "REAL-TIME GPU MEMC VIDEO PLAYER UP TO 120 FPS",
                     style = MaterialTheme.typography.titleMedium,
                     color = ElectricBlue,
                 )
-                Spacer(Modifier.height(16.dp))
                 Text(
-                    text = "Stereo Widening Lite / Pro / Pro Max • Virtualizer • 2.0 → 9.1 Super Surround",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = TextSecondary,
+                    text = "Optical-Flow Motion Estimation & Bidirectional Frame Synthesis",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = DeepPurple,
                 )
             }
         }

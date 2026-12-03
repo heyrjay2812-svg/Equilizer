@@ -1,9 +1,6 @@
 package com.example
 
-import android.Manifest
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.media.audiofx.AudioEffect
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -12,7 +9,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -21,10 +17,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -39,37 +33,41 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.model.MemcPreset
+import com.example.model.MemcTargetFps
 import com.example.model.NavDestination
-import com.example.ui.components.RaissaTopBar
+import com.example.ui.components.CompactBottomNavBar
+import com.example.ui.components.MotionSplashOverlay
+import com.example.ui.components.MotionTopBar
 import com.example.ui.components.RemoteHintFooter
 import com.example.ui.components.SideNavigationRail
-import com.example.ui.components.SplashScreenOverlay
-import com.example.ui.screens.HomeScreen
-import com.example.ui.screens.SettingsScreen
-import com.example.ui.screens.StereoWideningScreen
-import com.example.ui.screens.SuperSurround91Screen
-import com.example.ui.screens.VirtualizerScreen
+import com.example.ui.screens.DisplayInfoScreen
+import com.example.ui.screens.LibraryScreen
+import com.example.ui.screens.MemcStudioScreen
+import com.example.ui.screens.PlayerScreen
 import com.example.ui.theme.CardHighlight
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.RaissaEqualizerTheme
 import com.example.ui.theme.TextPrimary
-import com.example.viewmodel.RaissaViewModel
+import com.example.viewmodel.MotionTvViewModel
 import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
+    private var incomingVideoUri by mutableStateOf<android.net.Uri?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        captureExternalSessionFromIntent(intent)
+        if (intent?.action == Intent.ACTION_VIEW) {
+            incomingVideoUri = intent.data
+        }
         setContent {
             RaissaEqualizerTheme {
-                RaissaEqualizerApp()
+                MotionTvApp(incomingVideoUri = incomingVideoUri)
             }
         }
     }
@@ -77,116 +75,121 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        captureExternalSessionFromIntent(intent)
-    }
-
-    private fun captureExternalSessionFromIntent(intent: Intent?) {
-        if (intent == null) return
-        val sessionId = intent.getIntExtra(AudioEffect.EXTRA_AUDIO_SESSION, AudioEffect.ERROR)
-        val pkg = intent.getStringExtra(AudioEffect.EXTRA_PACKAGE_NAME) ?: callingPackage ?: "External App"
-        val contentType = intent.getIntExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
-        if (sessionId > 0) {
-            com.example.audio.SystemWideAudioSessionManager.openExternalSession(
-                sessionId = sessionId,
-                packageName = pkg,
-                contentType = contentType,
-            )
+        if (intent.action == Intent.ACTION_VIEW) {
+            incomingVideoUri = intent.data
         }
     }
 }
 
 @Composable
-fun RaissaEqualizerApp(
-    viewModel: RaissaViewModel = viewModel(),
+fun MotionTvApp(
+    incomingVideoUri: android.net.Uri? = null,
+    viewModel: MotionTvViewModel = viewModel(),
 ) {
-    val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
-    var currentDestination by remember { mutableStateOf(NavDestination.HOME) }
+    var currentDestination by remember { mutableStateOf(NavDestination.PLAYER) }
+    var immersiveMode by remember { mutableStateOf(false) }
     var showSplash by remember { mutableStateOf(true) }
-    var hasRecordPermission by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-                PackageManager.PERMISSION_GRANTED,
-        )
-    }
 
     LaunchedEffect(Unit) {
-        delay(1300)
+        delay(1200)
         showSplash = false
     }
 
-    LaunchedEffect(hasRecordPermission) {
-        if (hasRecordPermission) {
-            viewModel.enableSystemVisualizer(true)
+    LaunchedEffect(incomingVideoUri) {
+        incomingVideoUri?.let { uri ->
+            viewModel.playLocalVideoUri(uri)
+            currentDestination = NavDestination.PLAYER
         }
     }
 
     LaunchedEffect(state.statusBanner) {
         if (state.statusBanner != null) {
-            delay(2600)
-            viewModel.clearStatusBanner()
+            delay(2500)
+            viewModel.clearBanner()
         }
     }
 
-    val openAudioLauncher = rememberLauncherForActivityResult(
+    val openVideoLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
-        uri?.let { viewModel.selectLocalMedia(it) }
-    }
-
-    val recordAudioPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        hasRecordPermission = granted
-        if (granted) {
-            viewModel.enableSystemVisualizer(true)
+        if (uri != null) {
+            viewModel.playLocalVideoUri(uri)
+            currentDestination = NavDestination.PLAYER
         }
     }
 
-    // Standard Android TV BACK button returns to Home from any secondary screen
-    BackHandler(enabled = currentDestination != NavDestination.HOME && !showSplash) {
-        currentDestination = NavDestination.HOME
+    BackHandler(enabled = (currentDestination != NavDestination.PLAYER || immersiveMode) && !showSplash) {
+        if (immersiveMode) {
+            immersiveMode = false
+        } else {
+            currentDestination = NavDestination.PLAYER
+        }
     }
+
+    val showChrome = !(immersiveMode && currentDestination == NavDestination.PLAYER)
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(ObsidianBlack),
     ) {
-        Scaffold(
-            containerColor = ObsidianBlack,
-            topBar = {
-                RaissaTopBar(
-                    currentDestination = currentDestination,
-                    engineEnabled = state.appSettings.audioEngineEnabled,
-                    activeProfileSummary = state.activeProfileSummary,
-                    onBackClick = if (currentDestination != NavDestination.HOME) {
-                        { currentDestination = NavDestination.HOME }
-                    } else null,
-                    onToggleEngine = {
-                        viewModel.updateAppSettings {
-                            it.copy(audioEngineEnabled = !it.audioEngineEnabled)
-                        }
-                    },
-                )
-            },
-            bottomBar = {
-                RemoteHintFooter()
-            },
-        ) { innerPadding ->
-            BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-            ) {
-                val showSideRail = maxWidth >= 780.dp
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val isWideTvLayout = maxWidth >= 780.dp
 
-                Row(modifier = Modifier.fillMaxSize()) {
-                    if (showSideRail) {
+            Scaffold(
+                containerColor = ObsidianBlack,
+                topBar = {
+                    if (showChrome) {
+                        MotionTopBar(
+                            currentDestination = currentDestination,
+                            memcEnabled = state.memcConfig.enabled,
+                            targetFpsLabel = state.memcConfig.targetFps.label,
+                            onBackClick = if (currentDestination != NavDestination.PLAYER) {
+                                { currentDestination = NavDestination.PLAYER }
+                            } else null,
+                            onToggleMemc = {
+                                val next = !state.memcConfig.enabled
+                                viewModel.updateMemcConfig { cfg ->
+                                    cfg.copy(
+                                        enabled = next,
+                                        preset = if (!next) MemcPreset.OFF else if (cfg.preset == MemcPreset.OFF) MemcPreset.CINEMA_24_TO_120 else cfg.preset,
+                                        targetFps = if (next && cfg.targetFps == MemcTargetFps.SOURCE) MemcTargetFps.FPS_120 else cfg.targetFps,
+                                    )
+                                }
+                            },
+                        )
+                    }
+                },
+                bottomBar = {
+                    if (showChrome) {
+                        if (isWideTvLayout) {
+                            RemoteHintFooter()
+                        } else {
+                            CompactBottomNavBar(
+                                currentDestination = currentDestination,
+                                onSelectDestination = {
+                                    immersiveMode = false
+                                    currentDestination = it
+                                },
+                            )
+                        }
+                    }
+                },
+            ) { innerPadding ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                ) {
+                    if (showChrome && isWideTvLayout) {
                         SideNavigationRail(
                             currentDestination = currentDestination,
-                            onSelectDestination = { currentDestination = it },
+                            onSelectDestination = {
+                                immersiveMode = false
+                                currentDestination = it
+                            },
                         )
                     }
 
@@ -196,58 +199,70 @@ fun RaissaEqualizerApp(
                             transitionSpec = {
                                 fadeIn(tween(180)) togetherWith fadeOut(tween(140))
                             },
-                            label = "screen_transition",
+                            label = "motion_tv_nav",
                         ) { dest ->
                             when (dest) {
-                                NavDestination.HOME -> HomeScreen(
+                                NavDestination.PLAYER -> PlayerScreen(
                                     state = state,
-                                    hasRecordAudioPermission = hasRecordPermission,
-                                    onNavigate = { currentDestination = it },
-                                    onSelectWideningTier = viewModel::selectWideningTier,
-                                    onTogglePlayback = { viewModel.togglePlayback() },
-                                    onOpenLocalAudio = {
-                                        openAudioLauncher.launch(arrayOf("audio/*", "video/*"))
+                                    player = viewModel.player,
+                                    immersiveMode = immersiveMode,
+                                    onToggleImmersive = { immersiveMode = !immersiveMode },
+                                    onOpenLibrary = {
+                                        immersiveMode = false
+                                        currentDestination = NavDestination.LIBRARY
                                     },
-                                    onUseDemoAudio = { viewModel.selectBuiltInDemo() },
-                                    onRequestVisualizerPermission = {
-                                        recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    onOpenMemcStudio = {
+                                        immersiveMode = false
+                                        currentDestination = NavDestination.MEMC_STUDIO
                                     },
+                                    onSelectTargetFps = viewModel::selectTargetFps,
+                                    onSelectPreset = viewModel::selectPreset,
+                                    onUpdateMemcConfig = viewModel::updateMemcConfig,
+                                    onToggleSplitCompare = viewModel::toggleSplitComparison,
+                                    onTogglePlayPause = viewModel::togglePlayPause,
+                                    onSeekBy = viewModel::seekBy,
+                                    onSeekTo = viewModel::seekTo,
                                 )
-                                NavDestination.STEREO_WIDENING -> StereoWideningScreen(
-                                    widening = state.widening,
-                                    onSelectTier = viewModel::selectWideningTier,
-                                    onUpdate = viewModel::updateWidening,
-                                )
-                                NavDestination.VIRTUALIZER -> VirtualizerScreen(
-                                    virtualizer = state.virtualizer,
-                                    onSelectMode = viewModel::selectVirtualizerMode,
-                                    onUpdate = viewModel::updateVirtualizer,
-                                    onReset = viewModel::resetVirtualizer,
-                                )
-                                NavDestination.SUPER_SURROUND_91 -> SuperSurround91Screen(
-                                    surround91 = state.surround91,
-                                    hardwareReport = state.hardwareReport,
-                                    onSelectPreset = viewModel::applyDtx91Preset,
-                                    onUpdate = viewModel::updateSurround91,
-                                    onReset = viewModel::resetSurround91,
-                                )
-                                NavDestination.SETTINGS -> SettingsScreen(
+
+                                NavDestination.LIBRARY -> LibraryScreen(
                                     state = state,
-                                    onUpdateSettings = viewModel::updateAppSettings,
-                                    onApplyOutputProfile = viewModel::applyOutputProfile,
-                                    onResetAllSettings = viewModel::resetAllSettings,
+                                    customUrlInput = state.customStreamUrlInput,
+                                    onCustomUrlChange = viewModel::updateCustomUrlInput,
+                                    onPlayCustomUrl = { url ->
+                                        viewModel.playCustomStreamUrl(url)
+                                        currentDestination = NavDestination.PLAYER
+                                    },
+                                    onOpenLocalVideo = {
+                                        openVideoLauncher.launch(arrayOf("video/*"))
+                                    },
+                                    onSelectVideo = { item ->
+                                        viewModel.playCatalogItem(item)
+                                        currentDestination = NavDestination.PLAYER
+                                    },
+                                )
+
+                                NavDestination.MEMC_STUDIO -> MemcStudioScreen(
+                                    state = state,
+                                    onSelectPreset = viewModel::selectPreset,
+                                    onSelectTargetFps = viewModel::selectTargetFps,
+                                    onUpdateConfig = viewModel::updateMemcConfig,
+                                    onResetDefaults = viewModel::resetMemcDefaults,
+                                )
+
+                                NavDestination.DISPLAY_INFO -> DisplayInfoScreen(
+                                    state = state,
+                                    onRefreshDisplayModes = viewModel::refreshDisplayReport,
                                 )
                             }
                         }
 
-                        // Lightweight Toast / Status Banner
                         androidx.compose.animation.AnimatedVisibility(
                             visible = state.statusBanner != null,
                             enter = fadeIn(),
                             exit = fadeOut(),
                             modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(bottom = 16.dp, start = 24.dp, end = 24.dp),
+                                .align(Alignment.TopCenter)
+                                .padding(top = 12.dp, start = 24.dp, end = 24.dp),
                         ) {
                             Box(
                                 modifier = Modifier
@@ -268,7 +283,7 @@ fun RaissaEqualizerApp(
             }
         }
 
-        SplashScreenOverlay(
+        MotionSplashOverlay(
             visible = showSplash,
             onDismiss = { showSplash = false },
         )

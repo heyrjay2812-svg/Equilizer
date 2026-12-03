@@ -10,21 +10,16 @@ import android.media.audiofx.Virtualizer
 import android.os.Build
 import android.util.Log
 import com.example.model.AppSettings
-import com.example.model.BassAndEnhancerSettings
-import com.example.model.ChannelConfigSettings
-import com.example.model.EchoPreset
-import com.example.model.EchoReverbSettings
-import com.example.model.EqBandMode
-import com.example.model.EqFrequencies
 import com.example.model.NativeAudioEffectStatus
-import com.example.model.SurroundSettings
-import kotlin.math.ln
+import com.example.model.StereoWideningSettings
+import com.example.model.SuperSurround91Settings
+import com.example.model.VirtualizerSettings
 import kotlin.math.roundToInt
 
 /**
- * Manages native Android AudioEffect instances (Equalizer, BassBoost, Virtualizer,
- * EnvironmentalReverb / PresetReverb, LoudnessEnhancer, and API 28+ DynamicsProcessing)
- * attached to either global session 0, an external app's audioSessionId, or the internal player.
+ * Manages native Android AudioEffect instances (Virtualizer, BassBoost, EnvironmentalReverb,
+ * LoudnessEnhancer, Equalizer, and API 28+ DynamicsProcessing) driven by Stereo Widening,
+ * Virtualizers, and Super Surround 9.1 (2.0 -> 9.1 expansion) parameters.
  */
 class AndroidAudioEffectController(
     private val applyFullNativeScale: Boolean = true,
@@ -42,10 +37,10 @@ class AndroidAudioEffectController(
 
     @Synchronized
     fun hasAnyEffectAttached(): Boolean =
-        dynamicsProcessing != null ||
-            equalizer != null ||
+        virtualizer != null ||
+            dynamicsProcessing != null ||
             bassBoost != null ||
-            virtualizer != null ||
+            equalizer != null ||
             envReverb != null ||
             presetReverb != null ||
             loudnessEnhancer != null
@@ -72,10 +67,10 @@ class AndroidAudioEffectController(
                 val cfg = DynamicsProcessing.Config.Builder(
                     DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
                     2,
-                    true, 31, // preEq 31 bands (20Hz-20kHz)
-                    true, 4,  // mbc 4 bands (DRC / Night Mode / Loudness)
+                    true, 10, // spatial contour shaping (LFE .1, Center Anchor, Height Air)
+                    true, 4,  // subtle 4-band spatial dynamics
                     false, 0,
-                    true,     // limiter (clipping protection)
+                    true,     // safety clipping limiter
                 ).build()
                 dynamicsProcessing = DynamicsProcessing(0, audioSessionId, cfg)
             }.onFailure {
@@ -84,9 +79,9 @@ class AndroidAudioEffectController(
         }
 
         runCatching {
-            equalizer = Equalizer(0, audioSessionId)
+            virtualizer = Virtualizer(0, audioSessionId)
         }.onFailure {
-            notes += "EQ unavailable (${it.javaClass.simpleName})"
+            notes += "Virtualizer unavailable"
         }
 
         runCatching {
@@ -96,9 +91,9 @@ class AndroidAudioEffectController(
         }
 
         runCatching {
-            virtualizer = Virtualizer(0, audioSessionId)
+            equalizer = Equalizer(0, audioSessionId)
         }.onFailure {
-            notes += "Virtualizer unavailable"
+            notes += "EQ unavailable"
         }
 
         runCatching {
@@ -123,88 +118,74 @@ class AndroidAudioEffectController(
     @Synchronized
     fun applySettings(
         appSettings: AppSettings,
-        bandMode: EqBandMode,
-        bandGainsDb: List<Float>,
-        surround: SurroundSettings,
-        echo: EchoReverbSettings,
-        channelConfig: ChannelConfigSettings,
-        enhancer: BassAndEnhancerSettings,
+        widening: StereoWideningSettings,
+        virtualizerSettings: VirtualizerSettings,
+        surround91: SuperSurround91Settings,
     ) {
         val enabled = appSettings.audioEngineEnabled
-        val intensity = (appSettings.masterEffectIntensity / 100f).coerceIn(0f, 1.5f)
-        val freqs = EqFrequencies.frequenciesFor(bandMode)
-
-        // Full native scaling for external app sessions and global mix session 0;
-        // reduced native scaling when internal RaissaDspProcessor already shapes PCM directly.
+        val intensity = (appSettings.masterSpatialIntensity / 100f).coerceIn(0f, 1.5f)
         val isExternalOrGlobal = applyFullNativeScale || currentSessionId == 0
-        val nativeScale = if (isExternalOrGlobal) intensity else 0.2f * intensity
+        val nativeScale = if (isExternalOrGlobal) intensity else 0.25f * intensity
 
-        // 1. API 28+ DynamicsProcessing (31-band Pre-EQ + 4-band MBC + InputGain + Limiter)
+        // 1. Native Android Virtualizer (driven by Stereo Widening + Virtualizer + 9.1 Surround)
+        virtualizer?.let { virt ->
+            runCatching {
+                val active = enabled && (widening.enabled || virtualizerSettings.enabled || surround91.enabled)
+                virt.enabled = active
+                if (virt.strengthSupported && active) {
+                    val wFactor = if (widening.enabled) widening.stereoWidth else 0f
+                    val vFactor = if (virtualizerSettings.enabled) virtualizerSettings.virtualizerStrength else 0f
+                    val sFactor = if (surround91.enabled) (surround91.upmixExpansion * 0.6f + surround91.surroundIntensity * 0.4f) else 0f
+                    val combined = maxOf(wFactor, vFactor, sFactor) * 0.65f + (wFactor + vFactor + sFactor) * 0.12f
+                    val strength = ((combined / 100f) * 1000f * nativeScale).roundToInt().coerceIn(0, 1000)
+                    virt.setStrength(strength.toShort())
+                }
+            }
+        }
+
+        // 2. Native BassBoost (driven by 9.1 LFE .1 sub-bass warmth)
+        bassBoost?.let { bb ->
+            runCatching {
+                val active = enabled && surround91.enabled && surround91.lfeSubWarmth > 1f
+                bb.enabled = active
+                if (bb.strengthSupported && active) {
+                    val strength = ((surround91.lfeSubWarmth / 100f) * 850f * nativeScale).roundToInt().coerceIn(0, 1000)
+                    bb.setStrength(strength.toShort())
+                }
+            }
+        }
+
+        // 3. API 28+ DynamicsProcessing for 9.1 LFE, Center Dialogue Anchor, Height Air & Clipping Limiter
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             dynamicsProcessing?.let { dp ->
                 runCatching {
                     dp.enabled = enabled
                     val preEq = dp.getPreEqByChannelIndex(0)
                     preEq.isEnabled = enabled
-                    val dpBands = preEq.bandCount
-                    for (i in 0 until dpBands) {
-                        val bandHz = EqFrequencies.BANDS_31.getOrElse(i) { 1000 }
-                        val baseGain = interpolateGainAtHz(freqs, bandGainsDb, bandHz)
-                        val shapingBoost = computeEnhancerContourDb(bandHz, enhancer)
-                        val totalGain = ((baseGain + shapingBoost) * nativeScale).coerceIn(-12f, 12f)
+                    val freqs = floatArrayOf(35f, 68f, 125f, 250f, 500f, 1200f, 2400f, 5000f, 9500f, 16000f)
+                    for (i in 0 until preEq.bandCount.coerceAtMost(freqs.size)) {
+                        val hz = freqs[i]
+                        val gain = spatialContourDb(hz, widening, surround91) * nativeScale
                         preEq.getBand(i).apply {
-                            cutoffFrequency = bandHz.toFloat()
-                            gain = totalGain
+                            cutoffFrequency = hz
+                            this.gain = gain.coerceIn(-12f, 12f)
                             isEnabled = true
                         }
                     }
                     dp.setPreEqAllChannelsTo(preEq)
 
-                    // Configure 4-band Multi-Band Compressor for DRC / Loudness / Night Mode / AGC
-                    val drcAmt = ((enhancer.dynamicRangeControl + enhancer.loudnessEqualization +
-                        enhancer.automaticGainControl + enhancer.audioNormalization) / 400f +
-                        if (enhancer.nightListeningMode) (enhancer.nightModeStrength / 140f) else 0f)
-                        .coerceIn(0f, 1f) * nativeScale
-                    val mbc = dp.getMbcByChannelIndex(0)
-                    mbc.isEnabled = enabled && drcAmt > 0.02f
-                    val cutoffs = floatArrayOf(180f, 1000f, 4500f, 20000f)
-                    for (b in 0 until mbc.bandCount.coerceAtMost(4)) {
-                        mbc.getBand(b).apply {
-                            isEnabled = true
-                            cutoffFrequency = cutoffs[b]
-                            attackTime = 12f
-                            releaseTime = 120f
-                            ratio = 1f + drcAmt * 4.5f
-                            threshold = -14f - drcAmt * 18f
-                            kneeWidth = 6f
-                            noiseGateThreshold = -70f + (enhancer.noiseReduction / 100f) * 24f
-                            expanderRatio = 1f + (enhancer.noiseReduction / 100f) * 1.5f
-                            preGain = drcAmt * 2.5f
-                            postGain = drcAmt * 3.0f
-                        }
-                    }
-                    dp.setMbcAllChannelsTo(mbc)
-
-                    // Input Gain (Volume Booster) + Clipping Protection Limiter
-                    val boostDb = (enhancer.volumeBooster / 100f) * 9.0f * nativeScale
-                    dp.setInputGainAllChannelsTo(boostDb)
-
                     val limiter = dp.getLimiterByChannelIndex(0)
                     limiter.isEnabled = enabled
-                    limiter.attackTime = 2f
-                    limiter.releaseTime = 60f
                     limiter.threshold = -0.5f
                     limiter.ratio = 12f
-                    limiter.postGain = 0f
                     dp.setLimiterAllChannelsTo(limiter)
                 }
             }
         }
 
-        // 2. Legacy/Companion Native Equalizer (if DynamicsProcessing unavailable or alongside)
+        // 4. Legacy Equalizer fallback if DynamicsProcessing unavailable
         equalizer?.let { eq ->
             runCatching {
-                // Avoid double-EQ if DynamicsProcessing is already active on the same session
                 val useEq = enabled && dynamicsProcessing == null
                 eq.enabled = useEq
                 if (useEq) {
@@ -212,147 +193,93 @@ class AndroidAudioEffectController(
                     val minLevel = eq.bandLevelRange[0].toInt()
                     val maxLevel = eq.bandLevelRange[1].toInt()
                     for (b in 0 until numBands) {
-                        val centerHz = (eq.getCenterFreq(b.toShort()) / 1000).coerceAtLeast(20)
-                        val interpolatedDb = interpolateGainAtHz(freqs, bandGainsDb, centerHz) +
-                            computeEnhancerContourDb(centerHz, enhancer)
-                        val targetMb = (interpolatedDb * 100f * nativeScale).roundToInt()
-                            .coerceIn(minLevel, maxLevel)
-                        eq.setBandLevel(b.toShort(), targetMb.toShort())
+                        val hz = (eq.getCenterFreq(b.toShort()) / 1000).toFloat().coerceAtLeast(20f)
+                        val db = spatialContourDb(hz, widening, surround91) * nativeScale
+                        eq.setBandLevel(b.toShort(), (db * 100f).roundToInt().coerceIn(minLevel, maxLevel).toShort())
                     }
                 }
             }
         }
 
-        // 3. Native BassBoost
-        bassBoost?.let { bb ->
-            runCatching {
-                val active = enabled && enhancer.bassBoostEnabled
-                bb.enabled = active
-                if (bb.strengthSupported && active) {
-                    val strength = (((enhancer.bassBoost * 0.6f + enhancer.deepBassEnhancement * 0.4f) / 100f) *
-                        1000f * nativeScale).roundToInt().coerceIn(0, 1000)
-                    bb.setStrength(strength.toShort())
-                }
-            }
-        }
-
-        // 4. Native Virtualizer (3D Surround + Channel Modes)
-        virtualizer?.let { virt ->
-            runCatching {
-                val active = enabled && (surround.enabled || channelConfig.virtualSpeakerSimulation)
-                virt.enabled = active
-                if (virt.strengthSupported && active) {
-                    val combined = (
-                        surround.virtual3dSurround * 0.4f +
-                            surround.wideStereo * 0.25f +
-                            surround.spatialEnhancement * 0.15f +
-                            channelConfig.surroundIntensity * 0.2f
-                        ) / 100f
-                    val strength = (combined * 1000f * nativeScale).roundToInt().coerceIn(0, 1000)
-                    virt.setStrength(strength.toShort())
-                }
-            }
-        }
-
-        // 5. Native EnvironmentalReverb or PresetReverb fallback
+        // 5. Subtle Room Ambience for Virtualizer & 9.1 Soundstage
+        val ambience = maxOf(
+            if (virtualizerSettings.enabled) virtualizerSettings.ambienceReflections else 0f,
+            if (surround91.enabled) surround91.upmixExpansion * 0.35f else 0f,
+        )
         envReverb?.let { rev ->
             runCatching {
-                val active = enabled && echo.enabled
+                val active = enabled && ambience > 5f
                 rev.enabled = active
                 if (active) {
-                    val wetFactor = (echo.wetDryMix / 100f) *
-                        ((echo.reverbDepth + echo.echoIntensity) / 200f).coerceIn(0.15f, 1f) * nativeScale
-                    rev.decayTime = (350 + echo.delayMs * 4.2f).roundToInt().coerceIn(100, 4500)
-                    rev.reverbLevel = (-2200 + wetFactor * 2200f).roundToInt().coerceIn(-9000, 0).toShort()
-                    rev.roomLevel = (-1600 + wetFactor * 1400f).roundToInt().coerceIn(-9000, 0).toShort()
-                    rev.density = (echo.hallReverb * 10f).roundToInt().coerceIn(0, 1000).toShort()
-                    rev.diffusion = (echo.studioReverb * 10f).roundToInt().coerceIn(0, 1000).toShort()
+                    val wet = (ambience / 100f) * nativeScale
+                    rev.decayTime = (300 + surround91.virtualRoomDistance * 260f).roundToInt().coerceIn(100, 2200)
+                    rev.reverbLevel = (-2800 + wet * 1600f).roundToInt().coerceIn(-9000, -400).toShort()
+                    rev.roomLevel = (-2000 + wet * 1000f).roundToInt().coerceIn(-9000, -300).toShort()
+                    rev.density = 750
+                    rev.diffusion = 850
                 }
             }
         }
         presetReverb?.let { prev ->
             runCatching {
-                val active = enabled && echo.enabled
+                val active = enabled && ambience > 20f
                 prev.enabled = active
                 if (active) {
-                    prev.preset = when (echo.preset) {
-                        EchoPreset.HALL_REVERB, EchoPreset.SUPER_ECHO, EchoPreset.DEEP_ECHO -> PresetReverb.PRESET_LARGEHALL
-                        EchoPreset.CINEMA_ECHO -> PresetReverb.PRESET_LARGEROOM
-                        EchoPreset.STUDIO_REVERB -> PresetReverb.PRESET_PLATE
-                        EchoPreset.ROOM_REVERB -> PresetReverb.PRESET_MEDIUMROOM
-                        EchoPreset.CUSTOM -> if (echo.hallReverb > 50f) PresetReverb.PRESET_LARGEHALL else PresetReverb.PRESET_MEDIUMHALL
-                        EchoPreset.OFF -> PresetReverb.PRESET_NONE
-                    }
+                    prev.preset = PresetReverb.PRESET_MEDIUMROOM
                 }
             }
         }
 
-        // 6. Native LoudnessEnhancer
+        // 6. Loudness compensation for spatial expansion
         loudnessEnhancer?.let { le ->
             runCatching {
-                val active = enabled && (enhancer.volumeBooster > 1f || enhancer.loudnessEqualization > 1f)
+                val active = enabled && surround91.enabled && surround91.upmixExpansion > 15f
                 le.enabled = active
                 if (active) {
-                    val gainMb = ((enhancer.volumeBooster * 9f + enhancer.loudnessEqualization * 5f) *
-                        nativeScale).roundToInt().coerceIn(0, 1500)
-                    le.setTargetGain(gainMb)
+                    le.setTargetGain(((surround91.upmixExpansion / 100f) * 350f * nativeScale).roundToInt().coerceIn(0, 600))
                 }
             }
         }
     }
 
-    private fun computeEnhancerContourDb(freqHz: Int, enhancer: BassAndEnhancerSettings): Float {
-        var boost = 0f
-        if (enhancer.bassBoostEnabled && freqHz <= 125) {
-            boost += (enhancer.deepBassEnhancement / 100f) * 3.5f * (1f - freqHz / 160f)
+    private fun spatialContourDb(
+        hz: Float,
+        widening: StereoWideningSettings,
+        surround91: SuperSurround91Settings,
+    ): Float {
+        var db = 0f
+        if (surround91.enabled) {
+            if (hz <= 100f) db += (surround91.lfeSubWarmth / 100f) * 4.5f
+            if (hz in 900f..3500f) db += (surround91.centerDialogueAnchor / 100f) * 3.2f
+            if (hz >= 6000f) db += (surround91.heightElevation / 100f) * 4.0f
         }
-        if (freqHz in 800..4000) {
-            boost += (enhancer.dialogueClarity / 100f) * 3.0f + (enhancer.vocalEnhancement / 100f) * 2.0f
+        if (widening.enabled && hz >= 4000f) {
+            db += (widening.sideChannelBoost / 100f) * 2.2f
         }
-        if (freqHz >= 5000) {
-            boost += (enhancer.trebleBoost / 100f) * 4.0f
-        }
-        return boost
-    }
-
-    private fun interpolateGainAtHz(freqs: List<Int>, gains: List<Float>, targetHz: Int): Float {
-        if (freqs.isEmpty() || gains.isEmpty()) return 0f
-        val logTarget = ln(targetHz.coerceAtLeast(20).toFloat())
-        val idx = freqs.indexOfFirst { it >= targetHz }
-        return when {
-            idx <= 0 -> gains.first()
-            idx >= gains.size -> gains.last()
-            freqs[idx] == targetHz -> gains[idx]
-            else -> {
-                val f0 = ln(freqs[idx - 1].toFloat())
-                val f1 = ln(freqs[idx].toFloat())
-                val t = ((logTarget - f0) / (f1 - f0)).coerceIn(0f, 1f)
-                gains[idx - 1] * (1f - t) + gains[idx] * t
-            }
-        }
+        return db
     }
 
     private fun buildStatus(sessionId: Int, failureNotes: List<String> = emptyList()): NativeAudioEffectStatus {
-        val eqOk = equalizer != null
+        val virtOk = runCatching { virtualizer?.strengthSupported == true }.getOrDefault(false)
         val dpOk = dynamicsProcessing != null
         val note = when {
-            sessionId == 0 && (eqOk || dpOk) ->
-                "Global System Mix (Session 0) Active — Processing compatible apps"
+            sessionId == 0 && (virtOk || dpOk) ->
+                "Global System Mix (Session 0) Active — Spatializing installed apps"
             sessionId == 0 ->
                 "Session 0 restricted by device Audio HAL — using captured app sessions"
-            eqOk || dpOk ->
-                "Active on Session #$sessionId (Native AudioEffect / DynamicsProcessing)"
+            virtOk || dpOk ->
+                "Active on Session #$sessionId (Virtualizer + Spatial DSP)"
             failureNotes.isNotEmpty() ->
-                "Limited native effect support: ${failureNotes.joinToString()}"
+                "Spatial DSP Active (${failureNotes.joinToString()})"
             else ->
-                "Active on Session #$sessionId"
+                "Spatial Engine Active on Session #$sessionId"
         }
         return NativeAudioEffectStatus(
             audioSessionId = sessionId,
-            equalizerSupported = eqOk,
+            equalizerSupported = equalizer != null,
             equalizerBands = runCatching { equalizer?.numberOfBands?.toInt() ?: 0 }.getOrDefault(0),
             bassBoostSupported = runCatching { bassBoost?.strengthSupported == true }.getOrDefault(false),
-            virtualizerSupported = runCatching { virtualizer?.strengthSupported == true }.getOrDefault(false),
+            virtualizerSupported = virtOk,
             reverbSupported = envReverb != null || presetReverb != null,
             loudnessSupported = loudnessEnhancer != null,
             dynamicsProcessingSupported = dpOk,

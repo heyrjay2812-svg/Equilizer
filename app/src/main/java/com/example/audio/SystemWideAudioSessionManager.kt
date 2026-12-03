@@ -7,39 +7,26 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import com.example.model.AppSettings
-import com.example.model.BassAndEnhancerSettings
-import com.example.model.ChannelConfigSettings
-import com.example.model.EchoReverbSettings
-import com.example.model.EqBandMode
 import com.example.model.ExternalAudioSessionInfo
 import com.example.model.MultiAppAudioStatus
 import com.example.model.NativeAudioEffectStatus
-import com.example.model.SurroundSettings
+import com.example.model.StereoWideningSettings
+import com.example.model.SuperSurround91Settings
+import com.example.model.VirtualizerSettings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.ConcurrentHashMap
 
-/**
- * Coordinates system-wide & multi-app audio enhancement across Android TV and mobile apps:
- * 1. Maintains Global Output Mix (Session 0) effects when enabled & permitted by device Audio HAL.
- * 2. Captures individual third-party app audio sessions via ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION
- *    and ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL.
- * 3. Monitors active external media playback via AudioManager.AudioPlaybackCallback (API 26+) to
- *    re-bind and synchronize effects automatically when apps like YouTube or video players start.
- */
 object SystemWideAudioSessionManager {
 
     private var globalController: AndroidAudioEffectController? = null
     private val externalControllers = ConcurrentHashMap<Int, Pair<ExternalAudioSessionInfo, AndroidAudioEffectController>>()
 
     private var latestAppSettings = AppSettings()
-    private var latestBandMode = EqBandMode.BAND_10
-    private var latestBandGains = List(10) { 0f }
-    private var latestSurround = SurroundSettings()
-    private var latestEcho = EchoReverbSettings()
-    private var latestChannelConfig = ChannelConfigSettings()
-    private var latestEnhancer = BassAndEnhancerSettings()
+    private var latestWidening = StereoWideningSettings()
+    private var latestVirtualizer = VirtualizerSettings()
+    private var latestSurround91 = SuperSurround91Settings()
 
     private var playbackCallback: AudioManager.AudioPlaybackCallback? = null
     private var activePlaybackCount: Int = 0
@@ -90,20 +77,14 @@ object SystemWideAudioSessionManager {
     @Synchronized
     fun updateSettings(
         appSettings: AppSettings,
-        bandMode: EqBandMode,
-        bandGainsDb: List<Float>,
-        surround: SurroundSettings,
-        echo: EchoReverbSettings,
-        channelConfig: ChannelConfigSettings,
-        enhancer: BassAndEnhancerSettings,
+        widening: StereoWideningSettings,
+        virtualizer: VirtualizerSettings,
+        surround91: SuperSurround91Settings,
     ) {
         latestAppSettings = appSettings
-        latestBandMode = bandMode
-        latestBandGains = bandGainsDb
-        latestSurround = surround
-        latestEcho = echo
-        latestChannelConfig = channelConfig
-        latestEnhancer = enhancer
+        latestWidening = widening
+        latestVirtualizer = virtualizer
+        latestSurround91 = surround91
 
         if (appSettings.attachToSystemSession && appSettings.audioEngineEnabled) {
             ensureGlobalSessionAttached()
@@ -162,12 +143,9 @@ object SystemWideAudioSessionManager {
     private fun applyControllerSettings(ctrl: AndroidAudioEffectController) {
         ctrl.applySettings(
             appSettings = latestAppSettings,
-            bandMode = latestBandMode,
-            bandGainsDb = latestBandGains,
-            surround = latestSurround,
-            echo = latestEcho,
-            channelConfig = latestChannelConfig,
-            enhancer = latestEnhancer,
+            widening = latestWidening,
+            virtualizerSettings = latestVirtualizer,
+            surround91 = latestSurround91,
         )
     }
 
@@ -175,15 +153,15 @@ object SystemWideAudioSessionManager {
         val globalAttached = globalController?.hasAnyEffectAttached() == true
         val sessions = externalControllers.values.map { it.first }
         val summary = when {
-            !latestAppSettings.audioEngineEnabled -> "Engine Bypassed (OFF)"
+            !latestAppSettings.audioEngineEnabled -> "Spatial Engine Bypassed (OFF)"
             globalAttached && sessions.isNotEmpty() ->
                 "Global Mix (Session 0) + ${sessions.size} app session(s) active"
             globalAttached && activePlaybackCount > 0 ->
-                "Global Mix (Session 0) processing $activePlaybackCount active stream(s)"
+                "Global Mix (Session 0) spatializing $activePlaybackCount active stream(s)"
             globalAttached ->
-                "Global Mix (Session 0) Ready — monitoring YouTube, streaming & media apps"
+                "Global Mix (Session 0) Ready — YouTube, Streaming & Video Players"
             sessions.isNotEmpty() ->
-                "Processing ${sessions.size} captured app session(s) (Session 0 restricted by device)"
+                "Processing ${sessions.size} captured app session(s)"
             else ->
                 "Session 0 restricted by device HAL — waiting for app audio sessions"
         }

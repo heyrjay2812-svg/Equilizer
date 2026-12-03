@@ -16,7 +16,6 @@ import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.data.RaissaPreferencesStore
-import com.example.model.EqFrequencies
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -43,12 +42,9 @@ class AudioEngineService : Service() {
             val saved = RaissaPreferencesStore(applicationContext).fullStateFlow.first()
             SystemWideAudioSessionManager.updateSettings(
                 appSettings = saved.appSettings,
-                bandMode = saved.bandMode,
-                bandGainsDb = EqFrequencies.resampleFrom31(saved.bands31Db, saved.bandMode),
-                surround = saved.surround,
-                echo = saved.echo,
-                channelConfig = saved.channelConfig,
-                enhancer = saved.enhancer,
+                widening = saved.widening,
+                virtualizer = saved.virtualizer,
+                surround91 = saved.surround91,
             )
         }
     }

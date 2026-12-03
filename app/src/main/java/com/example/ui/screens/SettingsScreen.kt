@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -39,7 +38,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.AppSettings
-import com.example.model.BuiltInPresets
 import com.example.model.OutputProfile
 import com.example.ui.components.TvActionButton
 import com.example.ui.components.TvSlider
@@ -72,8 +70,8 @@ fun SettingsScreen(
     ) {
         item {
             TvSwitchRow(
-                title = "Audio Engine ON / OFF",
-                subtitle = "Master switch for Raissa Equalizer DSP & AudioEffect pipeline",
+                title = "Spatial Audio Engine ON / OFF",
+                subtitle = "Master switch for Stereo Widening, Virtualizer & 9.1 Super Surround",
                 checked = settings.audioEngineEnabled,
                 onCheckedChange = { en -> onUpdateSettings { it.copy(audioEngineEnabled = en) } },
                 icon = Icons.Default.PowerSettingsNew,
@@ -83,19 +81,8 @@ fun SettingsScreen(
 
         item {
             TvSwitchRow(
-                title = "Auto Start on Boot",
-                subtitle = "Launch background AudioEngineService automatically when TV/device boots",
-                checked = settings.autoStartOnBoot,
-                onCheckedChange = { auto -> onUpdateSettings { it.copy(autoStartOnBoot = auto) } },
-                icon = Icons.Default.RocketLaunch,
-                tag = "settings_autostart_switch",
-            )
-        }
-
-        item {
-            TvSwitchRow(
                 title = "System-Wide Multi-App Mode (YouTube, Streaming & Players)",
-                subtitle = "Applies EQ, 3D Surround, Echo & Bass to Global Mix (Session 0) + captured app sessions where device Audio HAL allows",
+                subtitle = "Applies spatial effects to Global Mix (Session 0) + captured app sessions where device Audio HAL allows",
                 checked = settings.attachToSystemSession,
                 onCheckedChange = { sys -> onUpdateSettings { it.copy(attachToSystemSession = sys) } },
                 icon = Icons.Default.Speaker,
@@ -104,19 +91,29 @@ fun SettingsScreen(
         }
 
         item {
+            TvSwitchRow(
+                title = "Auto Start on Boot",
+                subtitle = "Launch background spatial engine automatically when Android TV/phone boots",
+                checked = settings.autoStartOnBoot,
+                onCheckedChange = { auto -> onUpdateSettings { it.copy(autoStartOnBoot = auto) } },
+                icon = Icons.Default.RocketLaunch,
+                tag = "settings_autostart_switch",
+            )
+        }
+
+        item {
             TvSlider(
-                title = "Audio Effect Intensity (Master Mix)",
-                subtitle = "Scales EQ, Surround, Bass Boost, and Echo strength globally",
-                value = settings.masterEffectIntensity,
+                title = "Master Spatial Intensity",
+                subtitle = "Scales Stereo Widening, Virtualizer, and 9.1 DTX expansion globally",
+                value = settings.masterSpatialIntensity,
                 minValue = 0f, maxValue = 100f, step = 2f, defaultValue = 100f,
                 valueFormatter = { "${it.toInt()}%" },
                 minLabel = "0% Bypass", maxLabel = "100% Full",
-                onValueChange = { v -> onUpdateSettings { it.copy(masterEffectIntensity = v) } },
+                onValueChange = { v -> onUpdateSettings { it.copy(masterSpatialIntensity = v) } },
                 tag = "slider_master_intensity",
             )
         }
 
-        // Output Profile Mode
         item {
             Column(
                 modifier = Modifier
@@ -127,7 +124,7 @@ fun SettingsScreen(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text("OUTPUT MODE (HEADPHONE / SPEAKER / TV)", style = MaterialTheme.typography.labelLarge, color = ElectricBlue)
+                Text("OUTPUT MODE (TV / HEADPHONE / SPEAKER)", style = MaterialTheme.typography.labelLarge, color = ElectricBlue)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -145,7 +142,6 @@ fun SettingsScreen(
             }
         }
 
-        // Audio Output Device Selection (when connected routes detected)
         if (state.hardwareReport.connectedDevices.isNotEmpty()) {
             item {
                 Column(
@@ -180,35 +176,9 @@ fun SettingsScreen(
             }
         }
 
-        // Default Equalizer Preset
-        item {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(DeepSurface)
-                    .border(1.dp, SubtleBorder, RoundedCornerShape(16.dp))
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text("DEFAULT STARTUP EQUALIZER PRESET", style = MaterialTheme.typography.labelLarge, color = NeonViolet)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(BuiltInPresets.ALL, key = { it.id }) { preset ->
-                        TvActionButton(
-                            label = preset.name,
-                            onClick = { onUpdateSettings { it.copy(defaultPresetName = preset.name) } },
-                            active = settings.defaultPresetName == preset.name,
-                            tag = "settings_default_preset_${preset.id}",
-                        )
-                    }
-                }
-            }
-        }
-
-        // Reset All Settings
         item {
             TvActionButton(
-                label = "Reset All Settings to Factory Defaults",
+                label = "Reset All Spatial Settings",
                 icon = Icons.Default.RestartAlt,
                 onClick = { showResetConfirm = true },
                 modifier = Modifier.fillMaxWidth(),
@@ -216,7 +186,6 @@ fun SettingsScreen(
             )
         }
 
-        // About Application Section
         item {
             Row(
                 modifier = Modifier
@@ -259,7 +228,7 @@ fun SettingsScreen(
                         color = TextSecondary,
                     )
                     Text(
-                        text = "10/20/31-Band Graphic EQ • Virtual 3D Surround • Super Echo • 2.1–12.1 Virtual Spatializer",
+                        text = "Stereo Widening (Lite / Pro / Pro Max) • Virtualizers • 2.0 → 9.1 Super Surround",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextMuted,
                     )
@@ -272,10 +241,10 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { showResetConfirm = false },
             containerColor = ElevatedCard,
-            title = { Text("Reset All Settings?", color = TextPrimary) },
+            title = { Text("Reset All Spatial Settings?", color = TextPrimary) },
             text = {
                 Text(
-                    text = "This restores all equalizer bands, 3D surround, Super Echo, channel modes, and preferences to defaults.",
+                    text = "This restores Stereo Widening, Virtualizer, Super Surround 9.1, and app settings to defaults.",
                     color = TextSecondary,
                 )
             },

@@ -29,23 +29,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Equalizer
-import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.SpeakerGroup
+import androidx.compose.material.icons.filled.SpatialAudioOff
 import androidx.compose.material.icons.filled.SurroundSound
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -57,9 +51,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
@@ -70,7 +62,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.NavDestination
-import com.example.ui.theme.ActiveGreen
 import com.example.ui.theme.DeepPurple
 import com.example.ui.theme.DeepSurface
 import com.example.ui.theme.ElectricBlue
@@ -85,14 +76,9 @@ import kotlin.math.max
 
 fun iconForDestination(dest: NavDestination): ImageVector = when (dest) {
     NavDestination.HOME -> Icons.Default.Home
-    NavDestination.EQUALIZER -> Icons.Default.Equalizer
-    NavDestination.SURROUND_3D -> Icons.Default.SurroundSound
-    NavDestination.SUPER_ECHO -> Icons.Default.GraphicEq
-    NavDestination.CHANNEL_MODES -> Icons.Default.SpeakerGroup
-    NavDestination.BASS_BOOSTER -> Icons.Default.Headphones
-    NavDestination.AUDIO_ENHANCER -> Icons.Default.Tune
-    NavDestination.AUDIO_INFO -> Icons.Default.Info
-    NavDestination.PRESETS -> Icons.Default.LibraryMusic
+    NavDestination.STEREO_WIDENING -> Icons.Default.SpatialAudioOff
+    NavDestination.VIRTUALIZER -> Icons.Default.Headphones
+    NavDestination.SUPER_SURROUND_91 -> Icons.Default.SurroundSound
     NavDestination.SETTINGS -> Icons.Default.Settings
 }
 
@@ -142,7 +128,7 @@ fun SpectrumVisualizerPanel(
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "REAL-TIME SPECTRUM ANALYZER",
+                    text = "LIVE SPATIAL SPECTRUM",
                     style = MaterialTheme.typography.labelLarge,
                     color = ElectricBlue,
                 )
@@ -161,7 +147,7 @@ fun SpectrumVisualizerPanel(
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(110.dp),
+                .height(104.dp),
         ) {
             val count = bins.size.coerceAtLeast(1)
             val gap = 6.dp.toPx()
@@ -170,7 +156,6 @@ fun SpectrumVisualizerPanel(
                 colors = listOf(ElectricBlue, NeonViolet, DeepPurple.copy(alpha = 0.7f)),
             )
 
-            // Subtle baseline grid lines
             for (g in 1..3) {
                 val gy = size.height * (g / 4f)
                 drawLine(
@@ -202,16 +187,6 @@ fun SpectrumVisualizerPanel(
                 )
             }
         }
-
-        Spacer(Modifier.height(6.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            listOf("20 Hz", "125 Hz", "500 Hz", "2 kHz", "8 kHz", "20 kHz").forEach { freq ->
-                Text(text = freq, style = MaterialTheme.typography.labelSmall, color = TextMuted)
-            }
-        }
     }
 }
 
@@ -219,7 +194,7 @@ fun SpectrumVisualizerPanel(
 fun RaissaTopBar(
     currentDestination: NavDestination,
     engineEnabled: Boolean,
-    activePresetName: String,
+    activeProfileSummary: String,
     onBackClick: (() -> Unit)?,
     onToggleEngine: () -> Unit,
     modifier: Modifier = Modifier,
@@ -266,7 +241,7 @@ fun RaissaTopBar(
                 )
                 Text(
                     text = if (currentDestination == NavDestination.HOME) {
-                        "Developed by RAISSA RAJ PARWAR"
+                        "Stereo Widening • Virtualizer • 2.0 → 9.1 DTX Spatializer"
                     } else {
                         currentDestination.subtitle
                     },
@@ -288,7 +263,7 @@ fun RaissaTopBar(
                 border = androidx.compose.foundation.BorderStroke(1.dp, SubtleBorder),
             ) {
                 Text(
-                    text = "Preset: $activePresetName",
+                    text = activeProfileSummary,
                     style = MaterialTheme.typography.labelMedium,
                     color = NeonViolet,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -312,12 +287,12 @@ fun SideNavigationRail(
 ) {
     LazyColumn(
         modifier = modifier
-            .width(230.dp)
+            .width(240.dp)
             .fillMaxHeight()
             .background(DeepSurface)
             .border(1.dp, SubtleBorder)
             .padding(vertical = 12.dp, horizontal = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         items(NavDestination.entries) { dest ->
             val selected = dest == currentDestination
@@ -329,7 +304,7 @@ fun SideNavigationRail(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                        .padding(horizontal = 12.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
@@ -340,12 +315,12 @@ fun SideNavigationRail(
                             selected -> NeonViolet
                             else -> TextSecondary
                         },
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(22.dp),
                     )
                     Spacer(Modifier.width(10.dp))
                     Text(
                         text = dest.title,
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.titleMedium,
                         fontWeight = if (selected || isFocused) FontWeight.Bold else FontWeight.Medium,
                         color = if (selected || isFocused) TextPrimary else TextSecondary,
                         maxLines = 1,
@@ -376,7 +351,7 @@ fun RemoteHintFooter(modifier: Modifier = Modifier) {
             overflow = TextOverflow.Ellipsis,
         )
         Text(
-            text = "RAISSA EQUALIZER v1.0",
+            text = "RAISSA EQUALIZER • 9.1 DTX",
             style = MaterialTheme.typography.labelSmall,
             color = ElectricBlue.copy(alpha = 0.7f),
         )
@@ -432,7 +407,7 @@ fun SplashScreenOverlay(
                 )
                 Spacer(Modifier.height(16.dp))
                 Text(
-                    text = "31-Band Mastering • 3D Surround • Super Echo • Android TV Ready",
+                    text = "Stereo Widening Lite / Pro / Pro Max • Virtualizer • 2.0 → 9.1 Super Surround",
                     style = MaterialTheme.typography.labelMedium,
                     color = TextSecondary,
                 )

@@ -13,13 +13,11 @@ import android.media.audiofx.Visualizer
 import android.net.Uri
 import android.os.Build
 import com.example.model.AppSettings
-import com.example.model.BassAndEnhancerSettings
-import com.example.model.ChannelConfigSettings
-import com.example.model.EchoReverbSettings
-import com.example.model.EqBandMode
 import com.example.model.MediaSourceMetadata
 import com.example.model.NativeAudioEffectStatus
-import com.example.model.SurroundSettings
+import com.example.model.StereoWideningSettings
+import com.example.model.SuperSurround91Settings
+import com.example.model.VirtualizerSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -73,32 +71,23 @@ class RaissaAudioPlayer(private val context: Context) {
 
     fun updateDspParameters(
         appSettings: AppSettings,
-        bandMode: EqBandMode,
-        bandGainsDb: List<Float>,
-        surround: SurroundSettings,
-        echo: EchoReverbSettings,
-        channelConfig: ChannelConfigSettings,
-        enhancer: BassAndEnhancerSettings,
+        widening: StereoWideningSettings,
+        virtualizer: VirtualizerSettings,
+        surround91: SuperSurround91Settings,
     ) {
         attachSystemSession = appSettings.attachToSystemSession
         preferredDeviceId = appSettings.selectedOutputDeviceId
         dsp.updateConfig(
             appSettings = appSettings,
-            bandMode = bandMode,
-            bandGainsDb = bandGainsDb,
-            surroundSettings = surround,
-            echoSettings = echo,
-            channelSettings = channelConfig,
-            enhancerSettings = enhancer,
+            wideningSettings = widening,
+            virtualizerSettings = virtualizer,
+            surround91Settings = surround91,
         )
         effectController.applySettings(
             appSettings = appSettings,
-            bandMode = bandMode,
-            bandGainsDb = bandGainsDb,
-            surround = surround,
-            echo = echo,
-            channelConfig = channelConfig,
-            enhancer = enhancer,
+            widening = widening,
+            virtualizerSettings = virtualizer,
+            surround91 = surround91,
         )
     }
 

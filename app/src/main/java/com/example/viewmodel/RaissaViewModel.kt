@@ -14,21 +14,16 @@ import com.example.data.PersistedAudioState
 import com.example.data.RaissaPreferencesStore
 import com.example.model.AppSettings
 import com.example.model.AudioHardwareReport
-import com.example.model.BassAndEnhancerSettings
-import com.example.model.BuiltInPresets
-import com.example.model.ChannelConfigSettings
-import com.example.model.EchoPreset
-import com.example.model.EchoReverbSettings
-import com.example.model.EqBandMode
-import com.example.model.EqFrequencies
-import com.example.model.EqualizerPreset
+import com.example.model.DtxSurroundPreset
 import com.example.model.MediaSourceMetadata
 import com.example.model.MultiAppAudioStatus
 import com.example.model.NativeAudioEffectStatus
 import com.example.model.OutputProfile
-import com.example.model.SurroundMode
-import com.example.model.SurroundSettings
-import com.example.model.VirtualChannelMode
+import com.example.model.StereoWideningSettings
+import com.example.model.StereoWideningTier
+import com.example.model.SuperSurround91Settings
+import com.example.model.VirtualizerMode
+import com.example.model.VirtualizerSettings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -39,17 +34,12 @@ import kotlinx.coroutines.launch
 data class RaissaUiState(
     val initialized: Boolean = false,
     val appSettings: AppSettings = AppSettings(),
-    val bandMode: EqBandMode = EqBandMode.BAND_10,
-    val activePresetName: String = "Normal",
-    val bands31Db: List<Float> = BuiltInPresets.ALL.first().bands31Db,
-    val customPresets: List<EqualizerPreset> = emptyList(),
-    val surround: SurroundSettings = SurroundSettings(),
-    val echo: EchoReverbSettings = EchoReverbSettings(),
-    val channelConfig: ChannelConfigSettings = ChannelConfigSettings(),
-    val enhancer: BassAndEnhancerSettings = BassAndEnhancerSettings(),
+    val widening: StereoWideningSettings = StereoWideningSettings(),
+    val virtualizer: VirtualizerSettings = VirtualizerSettings(),
+    val surround91: SuperSurround91Settings = SuperSurround91Settings(),
     val isPlaying: Boolean = false,
     val spectrumBins: List<Float> = List(24) { 0.04f },
-    val visualizerLabel: String = "Engine Ready",
+    val visualizerLabel: String = "Spatial Engine Ready",
     val hardwareReport: AudioHardwareReport = AudioHardwareReport(),
     val sourceMetadata: MediaSourceMetadata = MediaSourceMetadata(),
     val effectStatus: NativeAudioEffectStatus = NativeAudioEffectStatus(),
@@ -57,14 +47,12 @@ data class RaissaUiState(
     val multiAppStatus: MultiAppAudioStatus = MultiAppAudioStatus(),
     val statusBanner: String? = null,
 ) {
-    val activeBandFrequencies: List<Int>
-        get() = EqFrequencies.frequenciesFor(bandMode)
-
-    val activeBandGainsDb: List<Float>
-        get() = EqFrequencies.resampleFrom31(bands31Db, bandMode)
-
-    val allPresets: List<EqualizerPreset>
-        get() = BuiltInPresets.ALL + customPresets
+    val activeProfileSummary: String
+        get() = buildString {
+            append(if (widening.enabled) "Width: ${widening.tier.label}" else "Width: Off")
+            append(" • ")
+            append(if (surround91.enabled) "9.1 DTX" else "2.0")
+        }
 }
 
 class RaissaViewModel(application: Application) : AndroidViewModel(application) {
@@ -83,14 +71,9 @@ class RaissaViewModel(application: Application) : AndroidViewModel(application) 
                 it.copy(
                     initialized = true,
                     appSettings = saved.appSettings,
-                    bandMode = saved.bandMode,
-                    activePresetName = saved.activePresetName,
-                    bands31Db = saved.bands31Db,
-                    customPresets = saved.customPresets,
-                    surround = saved.surround,
-                    echo = saved.echo,
-                    channelConfig = saved.channelConfig,
-                    enhancer = saved.enhancer,
+                    widening = saved.widening,
+                    virtualizer = saved.virtualizer,
+                    surround91 = saved.surround91,
                 )
             }
             pushDspToAudioEngine()
@@ -119,6 +102,7 @@ class RaissaViewModel(application: Application) : AndroidViewModel(application) 
                 _uiState.update { it.copy(sourceMetadata = meta) }
             }
         }
+
         SystemWideAudioSessionManager.startMonitoring(application)
 
         viewModelScope.launch {
@@ -144,227 +128,97 @@ class RaissaViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(hardwareReport = report) }
     }
 
-    fun togglePlayback() {
-        player.togglePlayback()
-    }
+    fun togglePlayback() = player.togglePlayback()
 
     fun selectLocalMedia(uri: Uri) {
         player.selectLocalMedia(uri)
-        if (!_uiState.value.isPlaying) {
-            player.start()
-        }
+        if (!_uiState.value.isPlaying) player.start()
     }
 
-    fun selectBuiltInDemo() {
-        player.selectBuiltInDemo()
-    }
+    fun selectBuiltInDemo() = player.selectBuiltInDemo()
 
     fun enableSystemVisualizer(hasPermission: Boolean) {
         player.enableSystemVisualizer(hasPermission)
-        if (hasPermission) {
-            setStatusBanner("System Audio Visualizer enabled")
-        }
+        if (hasPermission) setStatusBanner("System Audio Visualizer enabled")
     }
 
-    // --- Equalizer ---
-    fun setBandMode(mode: EqBandMode) {
-        updateAndPersist { it.copy(bandMode = mode) }
+    // --- Stereo Widening (Lite / Pro / Pro Max) ---
+    fun selectWideningTier(tier: StereoWideningTier) {
+        val next = StereoWideningSettings.forTier(tier)
+        updateAndPersist { it.copy(widening = next) }
+        setStatusBanner("Stereo Widening: ${tier.label}")
     }
 
-    fun setEqBandGain(bandIndex: Int, gainDb: Float) {
-        val state = _uiState.value
-        val currentMode = state.bandMode
-        val currentResampled = state.activeBandGainsDb.toMutableList()
-        if (bandIndex !in currentResampled.indices) return
-        currentResampled[bandIndex] = ((gainDb * 2f).toInt() / 2f).coerceIn(-12f, 12f)
-        val expanded31 = EqFrequencies.expandTo31(currentResampled, currentMode)
-        updateAndPersist {
-            it.copy(
-                bands31Db = expanded31,
-                activePresetName = "Custom",
+    fun updateWidening(transform: (StereoWideningSettings) -> StereoWideningSettings) {
+        updateAndPersist { it.copy(widening = transform(it.widening)) }
+    }
+
+    // --- Virtualizers ---
+    fun selectVirtualizerMode(mode: VirtualizerMode) {
+        val next = when (mode) {
+            VirtualizerMode.TV_SPATIAL -> VirtualizerSettings(
+                enabled = true, mode = mode,
+                virtualizerStrength = 65f, soundstageDepth = 55f, virtualSpeakerAngle = 0f, ambienceReflections = 35f,
+            )
+            VirtualizerMode.HEADPHONE_3D -> VirtualizerSettings(
+                enabled = true, mode = mode,
+                virtualizerStrength = 82f, soundstageDepth = 72f, virtualSpeakerAngle = 0f, ambienceReflections = 45f,
+            )
+            VirtualizerMode.CINEMA_STAGE -> VirtualizerSettings(
+                enabled = true, mode = mode,
+                virtualizerStrength = 75f, soundstageDepth = 85f, virtualSpeakerAngle = 0f, ambienceReflections = 58f,
             )
         }
+        updateAndPersist { it.copy(virtualizer = next) }
+        setStatusBanner("Virtualizer Mode: ${mode.label}")
     }
 
-    fun resetEqBand(bandIndex: Int) {
-        setEqBandGain(bandIndex, 0f)
+    fun updateVirtualizer(transform: (VirtualizerSettings) -> VirtualizerSettings) {
+        updateAndPersist { it.copy(virtualizer = transform(it.virtualizer)) }
     }
 
-    fun resetAllEqBands() {
-        updateAndPersist {
-            it.copy(
-                bands31Db = List(31) { 0f },
-                activePresetName = "Flat",
-            )
-        }
-        setStatusBanner("All equalizer bands reset to 0.0 dB")
+    fun resetVirtualizer() {
+        updateAndPersist { it.copy(virtualizer = VirtualizerSettings()) }
     }
 
-    fun applyPreset(preset: EqualizerPreset) {
-        val nextEnhancer = when (preset.id) {
-            "bass_boost" -> _uiState.value.enhancer.copy(bassBoostEnabled = true, bassBoost = 65f, deepBassEnhancement = 55f)
-            "night_mode" -> _uiState.value.enhancer.copy(nightListeningMode = true, dialogueClarity = 55f)
-            else -> _uiState.value.enhancer
-        }
-        updateAndPersist {
-            it.copy(
-                bands31Db = preset.bands31Db,
-                activePresetName = preset.name,
-                enhancer = nextEnhancer,
-            )
-        }
-        setStatusBanner("Preset applied: ${preset.name}")
-    }
-
-    fun saveCustomPreset(name: String) {
-        val clean = name.trim().take(28)
-        if (clean.isBlank()) return
-        val newPreset = EqualizerPreset(
-            id = "custom_${System.currentTimeMillis()}",
-            name = clean,
-            description = "Custom ${_uiState.value.bandMode.label} profile",
-            bands31Db = _uiState.value.bands31Db,
-            isCustom = true,
-        )
-        updateAndPersist {
-            val filtered = it.customPresets.filterNot { p -> p.name.equals(clean, ignoreCase = true) }
-            it.copy(
-                customPresets = filtered + newPreset,
-                activePresetName = clean,
-            )
-        }
-        setStatusBanner("Saved custom preset: $clean")
-    }
-
-    fun deleteCustomPreset(presetId: String) {
-        updateAndPersist {
-            it.copy(customPresets = it.customPresets.filterNot { p -> p.id == presetId })
-        }
-    }
-
-    // --- 3D Surround ---
-    fun updateSurround(transform: (SurroundSettings) -> SurroundSettings) {
-        updateAndPersist { it.copy(surround = transform(it.surround)) }
-    }
-
-    fun applySurroundMode(mode: SurroundMode) {
-        updateSurround { current ->
-            when (mode) {
-                SurroundMode.HEADPHONE -> current.copy(
-                    enabled = true,
-                    mode = mode,
-                    virtual3dSurround = 70f,
-                    spatialEnhancement = 65f,
-                    wideStereo = 60f,
-                    heightChannelSimulation = 45f,
-                    surroundDepth = 55f,
-                    surroundWidth = 72f,
-                    spatialIntensity = 65f,
-                )
-                SurroundMode.HOME_THEATRE -> current.copy(
-                    enabled = true,
-                    mode = mode,
-                    virtual3dSurround = 55f,
-                    spatialEnhancement = 50f,
-                    wideStereo = 48f,
-                    frontRearSimulation = 25f,
-                    sideSurroundSimulation = 50f,
-                    heightChannelSimulation = 40f,
-                    surroundDepth = 60f,
-                    surroundWidth = 62f,
-                    spatialIntensity = 55f,
-                )
-                SurroundMode.BALANCED -> SurroundSettings(enabled = true, mode = mode)
-            }
-        }
-    }
-
-    fun resetSurround() {
-        updateAndPersist { it.copy(surround = SurroundSettings()) }
-    }
-
-    // --- Super Echo & Reverb ---
-    fun updateEcho(transform: (EchoReverbSettings) -> EchoReverbSettings) {
-        updateAndPersist { it.copy(echo = transform(it.echo)) }
-    }
-
-    fun applyEchoPreset(preset: EchoPreset) {
+    // --- Super Surround 9.1 (DTX 2.0 -> 9.1 Expansion) ---
+    fun applyDtx91Preset(preset: DtxSurroundPreset) {
         val next = when (preset) {
-            EchoPreset.OFF -> EchoReverbSettings(enabled = false, preset = EchoPreset.OFF)
-            EchoPreset.SUPER_ECHO -> EchoReverbSettings(
+            DtxSurroundPreset.DTX_CINEMA -> SuperSurround91Settings(
                 enabled = true, preset = preset,
-                superEcho = 80f, deepEcho = 40f, cinemaEcho = 30f,
-                hallReverb = 25f, studioReverb = 15f, roomReverb = 10f,
-                delayMs = 240f, echoFeedback = 48f, echoIntensity = 72f, reverbDepth = 45f, wetDryMix = 42f,
+                upmixExpansion = 80f, surroundIntensity = 74f, heightElevation = 62f,
+                centerDialogueAnchor = 58f, lfeSubWarmth = 52f, virtualRoomDistance = 3.0f,
             )
-            EchoPreset.DEEP_ECHO -> EchoReverbSettings(
+            DtxSurroundPreset.DTX_MUSIC -> SuperSurround91Settings(
                 enabled = true, preset = preset,
-                superEcho = 45f, deepEcho = 85f, cinemaEcho = 40f,
-                hallReverb = 40f, studioReverb = 10f, roomReverb = 15f,
-                delayMs = 360f, echoFeedback = 58f, echoIntensity = 75f, reverbDepth = 60f, wetDryMix = 45f,
+                upmixExpansion = 68f, surroundIntensity = 60f, heightElevation = 50f,
+                centerDialogueAnchor = 40f, lfeSubWarmth = 38f, virtualRoomDistance = 2.2f,
             )
-            EchoPreset.CINEMA_ECHO -> EchoReverbSettings(
+            DtxSurroundPreset.DTX_GAMING -> SuperSurround91Settings(
                 enabled = true, preset = preset,
-                superEcho = 30f, deepEcho = 45f, cinemaEcho = 85f,
-                hallReverb = 60f, studioReverb = 20f, roomReverb = 20f,
-                delayMs = 195f, echoFeedback = 38f, echoIntensity = 60f, reverbDepth = 70f, wetDryMix = 36f,
+                upmixExpansion = 88f, surroundIntensity = 85f, heightElevation = 76f,
+                centerDialogueAnchor = 52f, lfeSubWarmth = 42f, virtualRoomDistance = 2.8f,
             )
-            EchoPreset.HALL_REVERB -> EchoReverbSettings(
-                enabled = true, preset = preset,
-                superEcho = 15f, deepEcho = 20f, cinemaEcho = 35f,
-                hallReverb = 85f, studioReverb = 25f, roomReverb = 20f,
-                delayMs = 140f, echoFeedback = 32f, echoIntensity = 40f, reverbDepth = 80f, wetDryMix = 38f,
-            )
-            EchoPreset.STUDIO_REVERB -> EchoReverbSettings(
-                enabled = true, preset = preset,
-                superEcho = 10f, deepEcho = 10f, cinemaEcho = 15f,
-                hallReverb = 25f, studioReverb = 78f, roomReverb = 35f,
-                delayMs = 85f, echoFeedback = 22f, echoIntensity = 30f, reverbDepth = 45f, wetDryMix = 24f,
-            )
-            EchoPreset.ROOM_REVERB -> EchoReverbSettings(
-                enabled = true, preset = preset,
-                superEcho = 5f, deepEcho = 5f, cinemaEcho = 10f,
-                hallReverb = 15f, studioReverb = 30f, roomReverb = 75f,
-                delayMs = 55f, echoFeedback = 18f, echoIntensity = 25f, reverbDepth = 35f, wetDryMix = 22f,
-            )
-            EchoPreset.CUSTOM -> _uiState.value.echo.copy(enabled = true, preset = EchoPreset.CUSTOM)
         }
-        updateAndPersist { it.copy(echo = next) }
+        updateAndPersist { it.copy(surround91 = next) }
+        setStatusBanner("${preset.label} Activated (2.0 → 9.1)")
     }
 
-    // --- Channel Modes ---
-    fun updateChannelConfig(transform: (ChannelConfigSettings) -> ChannelConfigSettings) {
-        updateAndPersist { it.copy(channelConfig = transform(it.channelConfig)) }
+    fun updateSurround91(transform: (SuperSurround91Settings) -> SuperSurround91Settings) {
+        updateAndPersist { it.copy(surround91 = transform(it.surround91)) }
     }
 
-    fun selectChannelMode(mode: VirtualChannelMode) {
-        updateChannelConfig { it.copy(selectedMode = mode, virtualSpeakerSimulation = true) }
-    }
-
-    fun resetChannelConfig() {
-        updateAndPersist { it.copy(channelConfig = ChannelConfigSettings()) }
-    }
-
-    // --- Bass Booster & Audio Enhancer ---
-    fun updateEnhancer(transform: (BassAndEnhancerSettings) -> BassAndEnhancerSettings) {
-        updateAndPersist { it.copy(enhancer = transform(it.enhancer)) }
-    }
-
-    fun resetEnhancer() {
-        updateAndPersist { it.copy(enhancer = BassAndEnhancerSettings()) }
+    fun resetSurround91() {
+        updateAndPersist { it.copy(surround91 = SuperSurround91Settings()) }
     }
 
     // --- App Settings ---
     fun updateAppSettings(transform: (AppSettings) -> AppSettings) {
         val prevEngine = _uiState.value.appSettings.audioEngineEnabled
-        val prevSessionMode = _uiState.value.appSettings.attachToSystemSession
         updateAndPersist { it.copy(appSettings = transform(it.appSettings)) }
         val next = _uiState.value.appSettings
         if (next.audioEngineEnabled != prevEngine) {
             syncForegroundService(next.audioEngineEnabled)
-        }
-        if (next.attachToSystemSession != prevSessionMode) {
-            player.refreshSessionAttachment()
         }
         refreshHardwareInfo()
     }
@@ -372,9 +226,9 @@ class RaissaViewModel(application: Application) : AndroidViewModel(application) 
     fun applyOutputProfile(profile: OutputProfile) {
         updateAppSettings { it.copy(outputProfile = profile) }
         when (profile) {
-            OutputProfile.HEADPHONE -> applySurroundMode(SurroundMode.HEADPHONE)
-            OutputProfile.TV -> applySurroundMode(SurroundMode.HOME_THEATRE)
-            OutputProfile.SPEAKER -> applySurroundMode(SurroundMode.BALANCED)
+            OutputProfile.HEADPHONE -> selectVirtualizerMode(VirtualizerMode.HEADPHONE_3D)
+            OutputProfile.TV -> selectVirtualizerMode(VirtualizerMode.TV_SPATIAL)
+            OutputProfile.SPEAKER -> selectVirtualizerMode(VirtualizerMode.CINEMA_STAGE)
             OutputProfile.AUTO -> Unit
         }
         setStatusBanner("Output profile: ${profile.label}")
@@ -387,18 +241,13 @@ class RaissaViewModel(application: Application) : AndroidViewModel(application) 
             _uiState.update {
                 it.copy(
                     appSettings = fresh.appSettings,
-                    bandMode = fresh.bandMode,
-                    activePresetName = fresh.activePresetName,
-                    bands31Db = fresh.bands31Db,
-                    customPresets = emptyList(),
-                    surround = fresh.surround,
-                    echo = fresh.echo,
-                    channelConfig = fresh.channelConfig,
-                    enhancer = fresh.enhancer,
+                    widening = fresh.widening,
+                    virtualizer = fresh.virtualizer,
+                    surround91 = fresh.surround91,
                 )
             }
             pushDspToAudioEngine()
-            setStatusBanner("All Raissa Equalizer settings restored to factory defaults")
+            setStatusBanner("All spatial settings restored to defaults")
         }
     }
 
@@ -418,14 +267,9 @@ class RaissaViewModel(application: Application) : AndroidViewModel(application) 
             store.saveFullState(
                 PersistedAudioState(
                     appSettings = s.appSettings,
-                    bandMode = s.bandMode,
-                    activePresetName = s.activePresetName,
-                    bands31Db = s.bands31Db,
-                    customPresets = s.customPresets,
-                    surround = s.surround,
-                    echo = s.echo,
-                    channelConfig = s.channelConfig,
-                    enhancer = s.enhancer,
+                    widening = s.widening,
+                    virtualizer = s.virtualizer,
+                    surround91 = s.surround91,
                 ),
             )
         }
@@ -435,21 +279,15 @@ class RaissaViewModel(application: Application) : AndroidViewModel(application) 
         val s = _uiState.value
         player.updateDspParameters(
             appSettings = s.appSettings,
-            bandMode = s.bandMode,
-            bandGainsDb = s.activeBandGainsDb,
-            surround = s.surround,
-            echo = s.echo,
-            channelConfig = s.channelConfig,
-            enhancer = s.enhancer,
+            widening = s.widening,
+            virtualizer = s.virtualizer,
+            surround91 = s.surround91,
         )
         SystemWideAudioSessionManager.updateSettings(
             appSettings = s.appSettings,
-            bandMode = s.bandMode,
-            bandGainsDb = s.activeBandGainsDb,
-            surround = s.surround,
-            echo = s.echo,
-            channelConfig = s.channelConfig,
-            enhancer = s.enhancer,
+            widening = s.widening,
+            virtualizer = s.virtualizer,
+            surround91 = s.surround91,
         )
     }
 

@@ -49,16 +49,11 @@ import com.example.ui.components.RaissaTopBar
 import com.example.ui.components.RemoteHintFooter
 import com.example.ui.components.SideNavigationRail
 import com.example.ui.components.SplashScreenOverlay
-import com.example.ui.screens.AudioEnhancerScreen
-import com.example.ui.screens.AudioInfoScreen
-import com.example.ui.screens.BassBoosterScreen
-import com.example.ui.screens.ChannelModesScreen
-import com.example.ui.screens.EqualizerScreen
 import com.example.ui.screens.HomeScreen
-import com.example.ui.screens.PresetsScreen
 import com.example.ui.screens.SettingsScreen
-import com.example.ui.screens.SuperEchoScreen
-import com.example.ui.screens.Surround3DScreen
+import com.example.ui.screens.StereoWideningScreen
+import com.example.ui.screens.SuperSurround91Screen
+import com.example.ui.screens.VirtualizerScreen
 import com.example.ui.theme.CardHighlight
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.ObsidianBlack
@@ -165,7 +160,7 @@ fun RaissaEqualizerApp(
                 RaissaTopBar(
                     currentDestination = currentDestination,
                     engineEnabled = state.appSettings.audioEngineEnabled,
-                    activePresetName = state.activePresetName,
+                    activeProfileSummary = state.activeProfileSummary,
                     onBackClick = if (currentDestination != NavDestination.HOME) {
                         { currentDestination = NavDestination.HOME }
                     } else null,
@@ -208,6 +203,7 @@ fun RaissaEqualizerApp(
                                     state = state,
                                     hasRecordAudioPermission = hasRecordPermission,
                                     onNavigate = { currentDestination = it },
+                                    onSelectWideningTier = viewModel::selectWideningTier,
                                     onTogglePlayback = { viewModel.togglePlayback() },
                                     onOpenLocalAudio = {
                                         openAudioLauncher.launch(arrayOf("audio/*", "video/*"))
@@ -217,54 +213,23 @@ fun RaissaEqualizerApp(
                                         recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                     },
                                 )
-                                NavDestination.EQUALIZER -> EqualizerScreen(
-                                    state = state,
-                                    onSelectBandMode = viewModel::setBandMode,
-                                    onBandGainChange = viewModel::setEqBandGain,
-                                    onResetAllBands = viewModel::resetAllEqBands,
-                                    onApplyPreset = viewModel::applyPreset,
-                                    onSaveCustomPreset = viewModel::saveCustomPreset,
+                                NavDestination.STEREO_WIDENING -> StereoWideningScreen(
+                                    widening = state.widening,
+                                    onSelectTier = viewModel::selectWideningTier,
+                                    onUpdate = viewModel::updateWidening,
                                 )
-                                NavDestination.SURROUND_3D -> Surround3DScreen(
-                                    surround = state.surround,
-                                    onUpdate = viewModel::updateSurround,
-                                    onSelectMode = viewModel::applySurroundMode,
-                                    onReset = viewModel::resetSurround,
+                                NavDestination.VIRTUALIZER -> VirtualizerScreen(
+                                    virtualizer = state.virtualizer,
+                                    onSelectMode = viewModel::selectVirtualizerMode,
+                                    onUpdate = viewModel::updateVirtualizer,
+                                    onReset = viewModel::resetVirtualizer,
                                 )
-                                NavDestination.SUPER_ECHO -> SuperEchoScreen(
-                                    echo = state.echo,
-                                    onUpdate = viewModel::updateEcho,
-                                    onApplyPreset = viewModel::applyEchoPreset,
-                                )
-                                NavDestination.CHANNEL_MODES -> ChannelModesScreen(
-                                    config = state.channelConfig,
+                                NavDestination.SUPER_SURROUND_91 -> SuperSurround91Screen(
+                                    surround91 = state.surround91,
                                     hardwareReport = state.hardwareReport,
-                                    onSelectMode = viewModel::selectChannelMode,
-                                    onUpdate = viewModel::updateChannelConfig,
-                                    onReset = viewModel::resetChannelConfig,
-                                )
-                                NavDestination.BASS_BOOSTER -> BassBoosterScreen(
-                                    enhancer = state.enhancer,
-                                    onUpdate = viewModel::updateEnhancer,
-                                    onReset = viewModel::resetEnhancer,
-                                )
-                                NavDestination.AUDIO_ENHANCER -> AudioEnhancerScreen(
-                                    enhancer = state.enhancer,
-                                    onUpdate = viewModel::updateEnhancer,
-                                    onReset = viewModel::resetEnhancer,
-                                )
-                                NavDestination.AUDIO_INFO -> AudioInfoScreen(
-                                    state = state,
-                                    onRefreshHardware = viewModel::refreshHardwareInfo,
-                                    onOpenLocalAudio = {
-                                        openAudioLauncher.launch(arrayOf("audio/*", "video/*"))
-                                    },
-                                )
-                                NavDestination.PRESETS -> PresetsScreen(
-                                    state = state,
-                                    onApplyPreset = viewModel::applyPreset,
-                                    onSaveCustomPreset = viewModel::saveCustomPreset,
-                                    onDeleteCustomPreset = viewModel::deleteCustomPreset,
+                                    onSelectPreset = viewModel::applyDtx91Preset,
+                                    onUpdate = viewModel::updateSurround91,
+                                    onReset = viewModel::resetSurround91,
                                 )
                                 NavDestination.SETTINGS -> SettingsScreen(
                                     state = state,

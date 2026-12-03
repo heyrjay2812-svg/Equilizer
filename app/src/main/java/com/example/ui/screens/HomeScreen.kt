@@ -36,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.NavDestination
+import com.example.model.StereoWideningTier
 import com.example.ui.components.SpectrumVisualizerPanel
 import com.example.ui.components.TvActionButton
 import com.example.ui.components.TvFocusCard
@@ -46,7 +47,6 @@ import com.example.ui.theme.DeepSurface
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.NeonViolet
 import com.example.ui.theme.SubtleBorder
-import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.viewmodel.RaissaUiState
@@ -56,6 +56,7 @@ fun HomeScreen(
     state: RaissaUiState,
     hasRecordAudioPermission: Boolean,
     onNavigate: (NavDestination) -> Unit,
+    onSelectWideningTier: (StereoWideningTier) -> Unit,
     onTogglePlayback: () -> Unit,
     onOpenLocalAudio: () -> Unit,
     onUseDemoAudio: () -> Unit,
@@ -67,7 +68,7 @@ fun HomeScreen(
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // Real-Time Audio Spectrum Visualizer
+        // Real-time Spectrum Visualizer
         item {
             SpectrumVisualizerPanel(
                 bins = state.spectrumBins,
@@ -76,7 +77,58 @@ fun HomeScreen(
             )
         }
 
-        // Playback & Live Source Strip (Remote-Friendly Action Row)
+        // Quick Stereo Widening Mode Selector (Off / Lite / Pro / Pro Max)
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(DeepSurface)
+                    .border(1.dp, SubtleBorder, RoundedCornerShape(16.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "STEREO WIDENING TIER",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = ElectricBlue,
+                    )
+                    Text(
+                        text = state.widening.tier.tagline,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    listOf(
+                        StereoWideningTier.OFF,
+                        StereoWideningTier.LITE,
+                        StereoWideningTier.PRO,
+                        StereoWideningTier.PRO_MAX,
+                    ).forEach { tier ->
+                        TvActionButton(
+                            label = tier.label,
+                            onClick = { onSelectWideningTier(tier) },
+                            active = state.widening.tier == tier,
+                            modifier = Modifier.weight(1f),
+                            tag = "home_tier_${tier.name}",
+                        )
+                    }
+                }
+            }
+        }
+
+        // Multi-App System Engine & Reference Test Player Strip
         item {
             Box(
                 modifier = Modifier
@@ -91,33 +143,27 @@ fun HomeScreen(
                     .padding(16.dp),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "MULTI-APP SYSTEM ENGINE & TEST PLAYER",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = ElectricBlue,
-                            )
-                            Text(
-                                text = state.multiAppStatus.statusSummary,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (state.multiAppStatus.globalMixAttached || state.multiAppStatus.capturedSessions.isNotEmpty()) ActiveGreen else TextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = "${state.sourceMetadata.displayName}  •  ${state.sourceMetadata.sampleRateHz} Hz  •  ${state.hardwareReport.activeOutputName}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = TextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+                    Column {
+                        Text(
+                            text = "MULTI-APP SPATIAL ENGINE (YOUTUBE, VIDEO & STREAMING)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = ElectricBlue,
+                        )
+                        Text(
+                            text = state.multiAppStatus.statusSummary,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (state.multiAppStatus.globalMixAttached || state.multiAppStatus.capturedSessions.isNotEmpty()) ActiveGreen else TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "${state.sourceMetadata.displayName}  •  ${state.sourceMetadata.sampleRateHz} Hz  •  ${state.hardwareReport.activeOutputName}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
 
                     Row(
@@ -160,35 +206,17 @@ fun HomeScreen(
             }
         }
 
-        // Section Heading
+        // Focused 4 Spatial Module Cards
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "MAIN CONTROL MODULES",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = ElectricBlue,
-                )
-                Text(
-                    text = "${state.bandMode.label}  •  ${state.channelConfig.selectedMode.label}  •  ${state.surround.mode.label}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = TextMuted,
-                )
-            }
-        }
-
-        // 10 Large Rectangular Menu Cards (Responsive for 720p/1080p/4K TV & Phone/Tablet)
-        item {
+            val moduleCards = listOf(
+                NavDestination.STEREO_WIDENING,
+                NavDestination.VIRTUALIZER,
+                NavDestination.SUPER_SURROUND_91,
+                NavDestination.SETTINGS,
+            )
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                val columns = when {
-                    maxWidth >= 900.dp -> 3
-                    maxWidth >= 560.dp -> 2
-                    else -> 1
-                }
-                val rows = NavDestination.entries.chunked(columns)
+                val columns = if (maxWidth >= 600.dp) 2 else 1
+                val rows = moduleCards.chunked(columns)
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     rows.forEach { rowItems ->
                         Row(
@@ -196,55 +224,47 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             rowItems.forEach { dest ->
-                                val idx = NavDestination.entries.indexOf(dest) + 1
                                 val liveBadge = liveSummaryFor(dest, state)
                                 TvFocusCard(
                                     onClick = { onNavigate(dest) },
-                                    selected = dest == NavDestination.HOME,
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(118.dp),
+                                        .height(126.dp),
                                     tag = "menu_card_${dest.route}",
                                 ) { isFocused ->
                                     Column(
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .padding(16.dp),
+                                            .padding(18.dp),
                                         verticalArrangement = Arrangement.SpaceBetween,
                                     ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(34.dp)
-                                                        .clip(RoundedCornerShape(10.dp))
-                                                        .background(
-                                                            if (isFocused) ElectricBlue.copy(alpha = 0.22f)
-                                                            else DeepSurface,
-                                                        ),
-                                                    contentAlignment = Alignment.Center,
-                                                ) {
-                                                    Icon(
-                                                        imageVector = iconForDestination(dest),
-                                                        contentDescription = dest.title,
-                                                        tint = if (isFocused) ElectricBlue else NeonViolet,
-                                                        modifier = Modifier.size(20.dp),
-                                                    )
-                                                }
-                                                Spacer(Modifier.width(10.dp))
-                                                Text(
-                                                    text = "$idx. ${dest.title}",
-                                                    style = MaterialTheme.typography.titleLarge,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = TextPrimary,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(38.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(
+                                                        if (isFocused) ElectricBlue.copy(alpha = 0.22f)
+                                                        else DeepSurface,
+                                                    ),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Icon(
+                                                    imageVector = iconForDestination(dest),
+                                                    contentDescription = dest.title,
+                                                    tint = if (isFocused) ElectricBlue else NeonViolet,
+                                                    modifier = Modifier.size(22.dp),
                                                 )
                                             }
+                                            Spacer(Modifier.width(12.dp))
+                                            Text(
+                                                text = dest.title,
+                                                style = MaterialTheme.typography.titleLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                color = TextPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
                                         }
 
                                         Column {
@@ -279,14 +299,9 @@ fun HomeScreen(
 }
 
 private fun liveSummaryFor(dest: NavDestination, state: RaissaUiState): String = when (dest) {
-    NavDestination.HOME -> if (state.appSettings.audioEngineEnabled) "Engine Active • ${state.effectStatus.audioSessionId.let { "Session #$it" }}" else "Engine Bypassed"
-    NavDestination.EQUALIZER -> "${state.bandMode.label} • Preset: ${state.activePresetName}"
-    NavDestination.SURROUND_3D -> if (state.surround.enabled) "${state.surround.mode.label} (${state.surround.virtual3dSurround.toInt()}%)" else "3D Surround OFF"
-    NavDestination.SUPER_ECHO -> if (state.echo.enabled) "${state.echo.preset.label} • ${state.echo.delayMs.toInt()} ms" else "Echo & Reverb OFF"
-    NavDestination.CHANNEL_MODES -> "${state.channelConfig.selectedMode.label} • ${if (state.hardwareReport.supportsPhysicalMultichannel) "HW Multi" else "Virtual Upmix"}"
-    NavDestination.BASS_BOOSTER -> if (state.enhancer.bassBoostEnabled) "Deep Bass ${state.enhancer.deepBassEnhancement.toInt()}% • Boost ${state.enhancer.bassBoost.toInt()}%" else "Bass Booster OFF"
-    NavDestination.AUDIO_ENHANCER -> "Clarity ${state.enhancer.dialogueClarity.toInt()}% • Night ${if (state.enhancer.nightListeningMode) "ON" else "OFF"}"
-    NavDestination.AUDIO_INFO -> "${state.sourceMetadata.codecLabel} • ${state.hardwareReport.hardwareSampleRateHz} Hz"
-    NavDestination.PRESETS -> "${state.allPresets.size} Profiles • Active: ${state.activePresetName}"
-    NavDestination.SETTINGS -> "Output: ${state.appSettings.outputProfile.label} • Intensity ${state.appSettings.masterEffectIntensity.toInt()}%"
+    NavDestination.HOME -> state.activeProfileSummary
+    NavDestination.STEREO_WIDENING -> if (state.widening.enabled) "${state.widening.tier.label} • Width ${state.widening.stereoWidth.toInt()}% • Side ${state.widening.sideChannelBoost.toInt()}%" else "Stereo Widening OFF"
+    NavDestination.VIRTUALIZER -> if (state.virtualizer.enabled) "${state.virtualizer.mode.label} • Strength ${state.virtualizer.virtualizerStrength.toInt()}%" else "Virtualizer OFF"
+    NavDestination.SUPER_SURROUND_91 -> if (state.surround91.enabled) "${state.surround91.preset.label} • 2.0 → 9.1 (${state.surround91.upmixExpansion.toInt()}%)" else "Super Surround 9.1 OFF"
+    NavDestination.SETTINGS -> "Multi-App: ${if (state.appSettings.attachToSystemSession) "ON" else "OFF"} • ${state.appSettings.outputProfile.label}"
 }

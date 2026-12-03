@@ -47,7 +47,7 @@ class RaissaAudioPlayer(private val context: Context) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val dsp = RaissaDspProcessor(48000)
-    private val effectController = AndroidAudioEffectController()
+    private val effectController = AndroidAudioEffectController(applyFullNativeScale = false)
 
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
@@ -235,8 +235,7 @@ class RaissaAudioPlayer(private val context: Context) {
         }
 
         currentTrackSessionId = track.audioSessionId
-        val targetSession = if (attachSystemSession) 0 else currentTrackSessionId
-        _effectStatus.value = effectController.attachToSession(targetSession)
+        _effectStatus.value = effectController.attachToSession(currentTrackSessionId)
         return track
     }
 
@@ -434,9 +433,8 @@ class RaissaAudioPlayer(private val context: Context) {
     }
 
     fun refreshSessionAttachment() {
-        val target = if (attachSystemSession) 0 else currentTrackSessionId
-        if (target >= 0) {
-            _effectStatus.value = effectController.attachToSession(target)
+        if (currentTrackSessionId > 0) {
+            _effectStatus.value = effectController.attachToSession(currentTrackSessionId)
         }
     }
 

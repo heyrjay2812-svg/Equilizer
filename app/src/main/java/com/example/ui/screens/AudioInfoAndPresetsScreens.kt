@@ -206,12 +206,15 @@ fun AudioInfoScreen(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text("ANDROID AUDIOEFFECT & OUTPUT HARDWARE", style = MaterialTheme.typography.labelLarge, color = NeonViolet)
-                InfoRow("Engine Status", fx.statusNote)
-                InfoRow("Native Equalizer", if (fx.equalizerSupported) "Supported (${fx.equalizerBands} HW bands)" else "Fallback to Kotlin Biquad DSP")
-                InfoRow("DynamicsProcessing (API 28+)", if (fx.dynamicsProcessingSupported) "Active (31-band + MBC + Limiter)" else "Not available on device")
-                InfoRow("BassBoost / Virtualizer / Reverb", "${yn(fx.bassBoostSupported)} / ${yn(fx.virtualizerSupported)} / ${yn(fx.reverbSupported)}")
-                InfoRow("LoudnessEnhancer", yn(fx.loudnessSupported))
+                Text("ANDROID AUDIOEFFECT & MULTI-APP ENGINE", style = MaterialTheme.typography.labelLarge, color = NeonViolet)
+                InfoRow("Multi-App Status", state.multiAppStatus.statusSummary)
+                InfoRow("Global Mix (Session 0)", if (state.globalEffectStatus.dynamicsProcessingSupported || state.globalEffectStatus.equalizerSupported) "Attached (YouTube / Streaming Mix)" else "Restricted by device Audio HAL")
+                InfoRow("Active External Streams", "${state.multiAppStatus.activeExternalPlaybackCount} stream(s) • ${state.multiAppStatus.capturedSessions.size} app session(s)")
+                InfoRow("Internal Player Status", fx.statusNote)
+                InfoRow("Native Equalizer", if (state.globalEffectStatus.equalizerSupported || fx.equalizerSupported) "Supported (${maxOf(state.globalEffectStatus.equalizerBands, fx.equalizerBands)} HW bands)" else "Fallback to Kotlin Biquad DSP")
+                InfoRow("DynamicsProcessing (API 28+)", if (state.globalEffectStatus.dynamicsProcessingSupported || fx.dynamicsProcessingSupported) "Active (31-band + 4-band MBC + Limiter)" else "Not available on device")
+                InfoRow("BassBoost / Virtualizer / Reverb", "${yn(state.globalEffectStatus.bassBoostSupported || fx.bassBoostSupported)} / ${yn(state.globalEffectStatus.virtualizerSupported || fx.virtualizerSupported)} / ${yn(state.globalEffectStatus.reverbSupported || fx.reverbSupported)}")
+                InfoRow("LoudnessEnhancer", yn(state.globalEffectStatus.loudnessSupported || fx.loudnessSupported))
             }
         }
 

@@ -214,7 +214,21 @@ data class AppSettings(
     val outputProfile: OutputProfile = OutputProfile.TV,
     val selectedOutputDeviceId: Int? = null,
     val masterEffectIntensity: Float = 100f,
-    val attachToSystemSession: Boolean = false,
+    val attachToSystemSession: Boolean = true,
+)
+
+data class ExternalAudioSessionInfo(
+    val sessionId: Int,
+    val packageName: String,
+    val contentType: Int,
+)
+
+data class MultiAppAudioStatus(
+    val globalMixAttached: Boolean = false,
+    val globalMixSupported: Boolean = false,
+    val activeExternalPlaybackCount: Int = 0,
+    val capturedSessions: List<ExternalAudioSessionInfo> = emptyList(),
+    val statusSummary: String = "Initializing multi-app audio monitor...",
 )
 
 data class OutputDeviceSummary(

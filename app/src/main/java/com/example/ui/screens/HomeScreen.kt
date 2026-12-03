@@ -98,13 +98,21 @@ fun HomeScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "AUDIO ENGINE & TEST PLAYER",
+                                text = "MULTI-APP SYSTEM ENGINE & TEST PLAYER",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = ElectricBlue,
                             )
                             Text(
-                                text = "${state.sourceMetadata.displayName}  •  ${state.sourceMetadata.sampleRateHz} Hz  •  ${state.hardwareReport.activeOutputName}",
+                                text = state.multiAppStatus.statusSummary,
                                 style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (state.multiAppStatus.globalMixAttached || state.multiAppStatus.capturedSessions.isNotEmpty()) ActiveGreen else TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "${state.sourceMetadata.displayName}  •  ${state.sourceMetadata.sampleRateHz} Hz  •  ${state.hardwareReport.activeOutputName}",
+                                style = MaterialTheme.typography.labelMedium,
                                 color = TextSecondary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,

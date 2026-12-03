@@ -94,8 +94,8 @@ fun SettingsScreen(
 
         item {
             TvSwitchRow(
-                title = "Attach Native Effects to Global Session 0",
-                subtitle = "Experimental: requests system mix session where Android TV OEM permits",
+                title = "System-Wide Multi-App Mode (YouTube, Streaming & Players)",
+                subtitle = "Applies EQ, 3D Surround, Echo & Bass to Global Mix (Session 0) + captured app sessions where device Audio HAL allows",
                 checked = settings.attachToSystemSession,
                 onCheckedChange = { sys -> onUpdateSettings { it.copy(attachToSystemSession = sys) } },
                 icon = Icons.Default.Speaker,

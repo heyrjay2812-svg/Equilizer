@@ -1,7 +1,9 @@
 package com.example
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.audiofx.AudioEffect
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -69,10 +71,31 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        captureExternalSessionFromIntent(intent)
         setContent {
             RaissaEqualizerTheme {
                 RaissaEqualizerApp()
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureExternalSessionFromIntent(intent)
+    }
+
+    private fun captureExternalSessionFromIntent(intent: Intent?) {
+        if (intent == null) return
+        val sessionId = intent.getIntExtra(AudioEffect.EXTRA_AUDIO_SESSION, AudioEffect.ERROR)
+        val pkg = intent.getStringExtra(AudioEffect.EXTRA_PACKAGE_NAME) ?: callingPackage ?: "External App"
+        val contentType = intent.getIntExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
+        if (sessionId > 0) {
+            com.example.audio.SystemWideAudioSessionManager.openExternalSession(
+                sessionId = sessionId,
+                packageName = pkg,
+                contentType = contentType,
+            )
         }
     }
 }

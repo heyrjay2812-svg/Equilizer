@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.audio.AudioDeviceInspector
 import com.example.audio.AudioEngineService
 import com.example.audio.RaissaAudioPlayer
+import com.example.audio.SystemWideAudioSessionManager
 import com.example.data.PersistedAudioState
 import com.example.data.RaissaPreferencesStore
 import com.example.model.AppSettings
@@ -22,6 +23,7 @@ import com.example.model.EqBandMode
 import com.example.model.EqFrequencies
 import com.example.model.EqualizerPreset
 import com.example.model.MediaSourceMetadata
+import com.example.model.MultiAppAudioStatus
 import com.example.model.NativeAudioEffectStatus
 import com.example.model.OutputProfile
 import com.example.model.SurroundMode
@@ -51,6 +53,8 @@ data class RaissaUiState(
     val hardwareReport: AudioHardwareReport = AudioHardwareReport(),
     val sourceMetadata: MediaSourceMetadata = MediaSourceMetadata(),
     val effectStatus: NativeAudioEffectStatus = NativeAudioEffectStatus(),
+    val globalEffectStatus: NativeAudioEffectStatus = NativeAudioEffectStatus(),
+    val multiAppStatus: MultiAppAudioStatus = MultiAppAudioStatus(),
     val statusBanner: String? = null,
 ) {
     val activeBandFrequencies: List<Int>
@@ -115,9 +119,21 @@ class RaissaViewModel(application: Application) : AndroidViewModel(application) 
                 _uiState.update { it.copy(sourceMetadata = meta) }
             }
         }
+        SystemWideAudioSessionManager.startMonitoring(application)
+
         viewModelScope.launch {
             player.effectStatus.collect { fx ->
                 _uiState.update { it.copy(effectStatus = fx) }
+            }
+        }
+        viewModelScope.launch {
+            SystemWideAudioSessionManager.globalEffectStatus.collect { gfx ->
+                _uiState.update { it.copy(globalEffectStatus = gfx) }
+            }
+        }
+        viewModelScope.launch {
+            SystemWideAudioSessionManager.multiAppStatus.collect { mas ->
+                _uiState.update { it.copy(multiAppStatus = mas) }
             }
         }
     }
@@ -418,6 +434,15 @@ class RaissaViewModel(application: Application) : AndroidViewModel(application) 
     private fun pushDspToAudioEngine() {
         val s = _uiState.value
         player.updateDspParameters(
+            appSettings = s.appSettings,
+            bandMode = s.bandMode,
+            bandGainsDb = s.activeBandGainsDb,
+            surround = s.surround,
+            echo = s.echo,
+            channelConfig = s.channelConfig,
+            enhancer = s.enhancer,
+        )
+        SystemWideAudioSessionManager.updateSettings(
             appSettings = s.appSettings,
             bandMode = s.bandMode,
             bandGainsDb = s.activeBandGainsDb,

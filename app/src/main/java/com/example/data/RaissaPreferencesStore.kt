@@ -131,7 +131,7 @@ class RaissaPreferencesStore(private val context: Context) {
         }.getOrDefault(OutputProfile.TV),
         selectedOutputDeviceId = prefs[Keys.OUTPUT_DEVICE_ID],
         masterEffectIntensity = prefs[Keys.MASTER_INTENSITY] ?: 100f,
-        attachToSystemSession = prefs[Keys.ATTACH_SYSTEM] ?: false,
+        attachToSystemSession = prefs[Keys.ATTACH_SYSTEM] ?: true,
     )
 
     private fun encodeFloatList(list: List<Float>): String =

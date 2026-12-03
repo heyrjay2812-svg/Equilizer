@@ -10,14 +10,18 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
+import androidx.media3.common.text.CueGroup
 import androidx.media3.exoplayer.ExoPlayer
 import com.example.memc.MemcGlRenderer
 import com.example.model.BuiltInVideos
+import com.example.model.MediaTrackOption
 import com.example.model.MemcConfig
 import com.example.model.MemcTelemetry
 import com.example.model.PlaybackSnapshot
+import com.example.model.VideoAspectMode
 import com.example.model.VideoCatalogItem
 import com.example.model.VideoSourceType
 import kotlinx.coroutines.CoroutineScope
@@ -44,7 +48,9 @@ class MotionVideoPlayer(context: Context) {
     private var activeItem: VideoCatalogItem = BuiltInVideos.CALIBRATION_24
     private var decoderSurface: Surface? = null
     private var positionPollJob: Job? = null
-    private var calibrationPlaying = true
+    private var calibrationPlaying = false
+    private var currentTracksSnapshot: Tracks = Tracks.EMPTY
+    private var pendingResumeMs: Long = 0L
 
     val glRenderer = MemcGlRenderer(
         onDecoderSurfaceAvailable = { surface ->
@@ -68,6 +74,13 @@ class MotionVideoPlayer(context: Context) {
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (isCalibrationItem()) return
+                if (playbackState == Player.STATE_READY && pendingResumeMs > 2_000L) {
+                    val dur = duration.takeIf { it != C.TIME_UNSET } ?: 0L
+                    if (dur > 0L && pendingResumeMs < dur - 5_000L) {
+                        seekTo(pendingResumeMs)
+                    }
+                    pendingResumeMs = 0L
+                }
                 _playback.update {
                     it.copy(
                         isBuffering = playbackState == Player.STATE_BUFFERING,
@@ -82,25 +95,65 @@ class MotionVideoPlayer(context: Context) {
                 _playback.update { it.copy(isPlaying = isPlaying) }
             }
 
+            override fun onCues(cueGroup: CueGroup) {
+                if (isCalibrationItem()) return
+                val texts = cueGroup.cues.mapNotNull { cue ->
+                    cue.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                }
+                _playback.update { it.copy(activeCues = texts) }
+            }
+
             override fun onTracksChanged(tracks: Tracks) {
                 if (isCalibrationItem()) return
+                currentTracksSnapshot = tracks
                 var vCodec = "Hardware Video"
                 var aCodec = "Stereo Audio"
-                for (group in tracks.groups) {
-                    if (!group.isSelected) continue
-                    for (i in 0 until group.length) {
-                        if (!group.isTrackSelected(i)) continue
-                        val fmt = group.getTrackFormat(i)
-                        val mime = fmt.sampleMimeType.orEmpty()
-                        if (group.type == C.TRACK_TYPE_VIDEO) {
-                            vCodec = "${mime.substringAfter('/').uppercase()} ${fmt.width}×${fmt.height}"
-                        } else if (group.type == C.TRACK_TYPE_AUDIO) {
-                            val ch = if (fmt.channelCount > 2) "${fmt.channelCount}.0 CH" else "2.0 Stereo"
-                            aCodec = "${mime.substringAfter('/').uppercase()} $ch"
+                val audioOpts = mutableListOf<MediaTrackOption>()
+                val subOpts = mutableListOf<MediaTrackOption>()
+
+                tracks.groups.forEachIndexed { gIdx, group ->
+                    when (group.type) {
+                        C.TRACK_TYPE_VIDEO -> {
+                            for (i in 0 until group.length) {
+                                if (group.isTrackSelected(i)) {
+                                    val fmt = group.getTrackFormat(i)
+                                    val mime = fmt.sampleMimeType.orEmpty().substringAfter('/').uppercase()
+                                    vCodec = "$mime ${fmt.width}×${fmt.height}"
+                                }
+                            }
+                        }
+                        C.TRACK_TYPE_AUDIO -> {
+                            for (i in 0 until group.length) {
+                                val fmt = group.getTrackFormat(i)
+                                val lang = fmt.language?.uppercase() ?: "UND"
+                                val ch = if (fmt.channelCount > 2) "${fmt.channelCount}.0 CH" else "2.0"
+                                val title = fmt.label ?: "Audio ${audioOpts.size + 1} ($lang • $ch)"
+                                val selected = group.isTrackSelected(i)
+                                if (selected) {
+                                    val mime = fmt.sampleMimeType.orEmpty().substringAfter('/').uppercase()
+                                    aCodec = "$mime $ch"
+                                }
+                                audioOpts += MediaTrackOption(gIdx, i, title, fmt.language, selected)
+                            }
+                        }
+                        C.TRACK_TYPE_TEXT -> {
+                            for (i in 0 until group.length) {
+                                val fmt = group.getTrackFormat(i)
+                                val lang = fmt.language?.uppercase() ?: "CC"
+                                val title = fmt.label ?: "Subtitles ${subOpts.size + 1} ($lang)"
+                                subOpts += MediaTrackOption(gIdx, i, title, fmt.language, group.isTrackSelected(i))
+                            }
                         }
                     }
                 }
-                _playback.update { it.copy(videoCodec = vCodec, audioCodec = aCodec) }
+                _playback.update {
+                    it.copy(
+                        videoCodec = vCodec,
+                        audioCodec = aCodec,
+                        audioTracks = audioOpts,
+                        subtitleTracks = subOpts,
+                    )
+                }
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -108,7 +161,7 @@ class MotionVideoPlayer(context: Context) {
                     it.copy(
                         isBuffering = false,
                         isPlaying = false,
-                        errorMessage = error.localizedMessage ?: "Unable to decode video stream",
+                        errorMessage = error.localizedMessage ?: "Unable to play video",
                     )
                 }
             }
@@ -117,7 +170,6 @@ class MotionVideoPlayer(context: Context) {
 
     init {
         glRenderer.start()
-        loadCatalogItem(BuiltInVideos.CALIBRATION_24)
         startPositionPolling()
     }
 
@@ -129,9 +181,15 @@ class MotionVideoPlayer(context: Context) {
         glRenderer.updateConfig(config)
     }
 
-    fun loadCatalogItem(item: VideoCatalogItem) {
+    fun setAspectMode(mode: VideoAspectMode) {
+        glRenderer.setAspectMode(mode)
+        _playback.update { it.copy(aspectMode = mode) }
+    }
+
+    fun loadCatalogItem(item: VideoCatalogItem, startPositionMs: Long = item.resumePositionMs) {
         activeItem = item
         if (isCalibrationItem()) {
+            pendingResumeMs = 0L
             exoPlayer.pause()
             exoPlayer.clearMediaItems()
             calibrationPlaying = true
@@ -140,17 +198,22 @@ class MotionVideoPlayer(context: Context) {
                 sourceFps = item.nominalFps,
                 playing = true,
             )
-            _playback.value = PlaybackSnapshot(
-                isPlaying = true,
-                isBuffering = false,
-                positionMs = 0L,
-                durationMs = 0L,
-                videoCodec = "Procedural GLES3 ${item.nominalFps.toInt()} Hz",
-                audioCodec = "Silent Calibration",
-                playbackSpeed = 1.0f,
-                errorMessage = null,
-            )
+            _playback.update {
+                it.copy(
+                    isPlaying = true,
+                    isBuffering = false,
+                    positionMs = 0L,
+                    durationMs = 0L,
+                    videoCodec = "Motion Lab ${item.nominalFps.toInt()} Hz",
+                    audioCodec = "Silent Calibration",
+                    audioTracks = emptyList(),
+                    subtitleTracks = emptyList(),
+                    activeCues = emptyList(),
+                    errorMessage = null,
+                )
+            }
         } else {
+            pendingResumeMs = startPositionMs
             glRenderer.setCalibrationMode(active = false, sourceFps = item.nominalFps, playing = false)
             decoderSurface?.let { exoPlayer.setVideoSurface(it) }
             exoPlayer.setMediaItem(MediaItem.fromUri(Uri.parse(item.url)))
@@ -160,10 +223,21 @@ class MotionVideoPlayer(context: Context) {
                 it.copy(
                     isPlaying = true,
                     isBuffering = true,
+                    activeCues = emptyList(),
                     errorMessage = null,
-                    videoCodec = "Media3 Hardware Decoder",
+                    videoCodec = "Media3 Hardware",
                 )
             }
+        }
+    }
+
+    fun pausePlayback() {
+        if (isCalibrationItem()) {
+            calibrationPlaying = false
+            glRenderer.setCalibrationMode(active = true, sourceFps = activeItem.nominalFps, playing = false)
+            _playback.update { it.copy(isPlaying = false) }
+        } else {
+            exoPlayer.pause()
         }
     }
 
@@ -207,6 +281,27 @@ class MotionVideoPlayer(context: Context) {
             exoPlayer.playbackParameters = PlaybackParameters(clamped)
         }
         _playback.update { it.copy(playbackSpeed = clamped) }
+    }
+
+    fun selectAudioTrack(option: MediaTrackOption) {
+        val group = currentTracksSnapshot.groups.getOrNull(option.groupIndex) ?: return
+        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+            .buildUpon()
+            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, option.trackIndex))
+            .build()
+    }
+
+    fun selectSubtitleTrack(option: MediaTrackOption?) {
+        val builder = exoPlayer.trackSelectionParameters.buildUpon()
+        if (option == null) {
+            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            _playback.update { it.copy(activeCues = emptyList()) }
+        } else {
+            val group = currentTracksSnapshot.groups.getOrNull(option.groupIndex) ?: return
+            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            builder.setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, option.trackIndex))
+        }
+        exoPlayer.trackSelectionParameters = builder.build()
     }
 
     private fun startPositionPolling() {

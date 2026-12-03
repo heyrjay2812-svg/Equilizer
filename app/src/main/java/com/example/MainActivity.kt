@@ -9,6 +9,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -16,13 +17,12 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -36,17 +36,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.model.MemcPreset
-import com.example.model.MemcTargetFps
-import com.example.model.NavDestination
-import com.example.ui.components.CompactBottomNavBar
+import com.example.model.ScreenMode
+import com.example.ui.components.AddStreamUrlDialog
+import com.example.ui.components.MemcSettingsDialog
 import com.example.ui.components.MotionSplashOverlay
-import com.example.ui.components.MotionTopBar
 import com.example.ui.components.RemoteHintFooter
-import com.example.ui.components.SideNavigationRail
-import com.example.ui.screens.DisplayInfoScreen
-import com.example.ui.screens.LibraryScreen
-import com.example.ui.screens.MemcStudioScreen
+import com.example.ui.screens.NovaBrowserScreen
 import com.example.ui.screens.PlayerScreen
 import com.example.ui.theme.CardHighlight
 import com.example.ui.theme.ElectricBlue
@@ -88,19 +83,18 @@ fun MotionTvApp(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
-    var currentDestination by remember { mutableStateOf(NavDestination.PLAYER) }
-    var immersiveMode by remember { mutableStateOf(false) }
     var showSplash by remember { mutableStateOf(true) }
+    var showBrowserMemcDialog by remember { mutableStateOf(false) }
+    var showAddStreamDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        delay(1200)
+        delay(1100)
         showSplash = false
     }
 
     LaunchedEffect(incomingVideoUri) {
         incomingVideoUri?.let { uri ->
             viewModel.playLocalVideoUri(uri)
-            currentDestination = NavDestination.PLAYER
         }
     }
 
@@ -116,170 +110,106 @@ fun MotionTvApp(
     ) { uri ->
         if (uri != null) {
             viewModel.playLocalVideoUri(uri)
-            currentDestination = NavDestination.PLAYER
         }
     }
 
-    BackHandler(enabled = (currentDestination != NavDestination.PLAYER || immersiveMode) && !showSplash) {
-        if (immersiveMode) {
-            immersiveMode = false
-        } else {
-            currentDestination = NavDestination.PLAYER
-        }
+    BackHandler(enabled = state.screenMode == ScreenMode.PLAYER && !showSplash) {
+        viewModel.returnToBrowser()
     }
-
-    val showChrome = !(immersiveMode && currentDestination == NavDestination.PLAYER)
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(ObsidianBlack),
     ) {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val isWideTvLayout = maxWidth >= 780.dp
-
-            Scaffold(
-                containerColor = ObsidianBlack,
-                topBar = {
-                    if (showChrome) {
-                        MotionTopBar(
-                            currentDestination = currentDestination,
-                            memcEnabled = state.memcConfig.enabled,
-                            targetFpsLabel = state.memcConfig.targetFps.label,
-                            onBackClick = if (currentDestination != NavDestination.PLAYER) {
-                                { currentDestination = NavDestination.PLAYER }
-                            } else null,
-                            onToggleMemc = {
-                                val next = !state.memcConfig.enabled
-                                viewModel.updateMemcConfig { cfg ->
-                                    cfg.copy(
-                                        enabled = next,
-                                        preset = if (!next) MemcPreset.OFF else if (cfg.preset == MemcPreset.OFF) MemcPreset.CINEMA_24_TO_120 else cfg.preset,
-                                        targetFps = if (next && cfg.targetFps == MemcTargetFps.SOURCE) MemcTargetFps.FPS_120 else cfg.targetFps,
-                                    )
-                                }
-                            },
-                        )
-                    }
-                },
-                bottomBar = {
-                    if (showChrome) {
-                        if (isWideTvLayout) {
-                            RemoteHintFooter()
-                        } else {
-                            CompactBottomNavBar(
-                                currentDestination = currentDestination,
-                                onSelectDestination = {
-                                    immersiveMode = false
-                                    currentDestination = it
-                                },
-                            )
-                        }
-                    }
-                },
-            ) { innerPadding ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-                ) {
-                    if (showChrome && isWideTvLayout) {
-                        SideNavigationRail(
-                            currentDestination = currentDestination,
-                            onSelectDestination = {
-                                immersiveMode = false
-                                currentDestination = it
-                            },
-                        )
-                    }
-
-                    Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                        AnimatedContent(
-                            targetState = currentDestination,
-                            transitionSpec = {
-                                fadeIn(tween(180)) togetherWith fadeOut(tween(140))
-                            },
-                            label = "motion_tv_nav",
-                        ) { dest ->
-                            when (dest) {
-                                NavDestination.PLAYER -> PlayerScreen(
-                                    state = state,
-                                    player = viewModel.player,
-                                    immersiveMode = immersiveMode,
-                                    onToggleImmersive = { immersiveMode = !immersiveMode },
-                                    onOpenLibrary = {
-                                        immersiveMode = false
-                                        currentDestination = NavDestination.LIBRARY
-                                    },
-                                    onOpenMemcStudio = {
-                                        immersiveMode = false
-                                        currentDestination = NavDestination.MEMC_STUDIO
-                                    },
-                                    onSelectTargetFps = viewModel::selectTargetFps,
-                                    onSelectPreset = viewModel::selectPreset,
-                                    onUpdateMemcConfig = viewModel::updateMemcConfig,
-                                    onToggleSplitCompare = viewModel::toggleSplitComparison,
-                                    onTogglePlayPause = viewModel::togglePlayPause,
-                                    onSeekBy = viewModel::seekBy,
-                                    onSeekTo = viewModel::seekTo,
-                                )
-
-                                NavDestination.LIBRARY -> LibraryScreen(
-                                    state = state,
-                                    customUrlInput = state.customStreamUrlInput,
-                                    onCustomUrlChange = viewModel::updateCustomUrlInput,
-                                    onPlayCustomUrl = { url ->
-                                        viewModel.playCustomStreamUrl(url)
-                                        currentDestination = NavDestination.PLAYER
-                                    },
-                                    onOpenLocalVideo = {
-                                        openVideoLauncher.launch(arrayOf("video/*"))
-                                    },
-                                    onSelectVideo = { item ->
-                                        viewModel.playCatalogItem(item)
-                                        currentDestination = NavDestination.PLAYER
-                                    },
-                                )
-
-                                NavDestination.MEMC_STUDIO -> MemcStudioScreen(
-                                    state = state,
-                                    onSelectPreset = viewModel::selectPreset,
-                                    onSelectTargetFps = viewModel::selectTargetFps,
-                                    onUpdateConfig = viewModel::updateMemcConfig,
-                                    onResetDefaults = viewModel::resetMemcDefaults,
-                                )
-
-                                NavDestination.DISPLAY_INFO -> DisplayInfoScreen(
-                                    state = state,
-                                    onRefreshDisplayModes = viewModel::refreshDisplayReport,
-                                )
-                            }
-                        }
-
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = state.statusBanner != null,
-                            enter = fadeIn(),
-                            exit = fadeOut(),
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .padding(top = 12.dp, start = 24.dp, end = 24.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(CardHighlight)
-                                    .border(1.5.dp, ElectricBlue, RoundedCornerShape(12.dp))
-                                    .padding(horizontal = 18.dp, vertical = 10.dp),
-                            ) {
-                                Text(
-                                    text = state.statusBanner ?: "",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = TextPrimary,
-                                )
-                            }
-                        }
-                    }
+        AnimatedContent(
+            targetState = state.screenMode,
+            transitionSpec = {
+                fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+            },
+            label = "nova_screen_mode",
+        ) { mode ->
+            when (mode) {
+                ScreenMode.BROWSER -> Column(modifier = Modifier.fillMaxSize()) {
+                    NovaBrowserScreen(
+                        state = state,
+                        onSelectVideo = viewModel::openPlayerForVideo,
+                        onOpenLocalVideo = { openVideoLauncher.launch(arrayOf("video/*")) },
+                        onOpenStreamDialog = { showAddStreamDialog = true },
+                        onOpenMemcDialog = { showBrowserMemcDialog = true },
+                        onSelectFilter = viewModel::setFilter,
+                        onSearchChange = viewModel::setSearchQuery,
+                        modifier = Modifier.weight(1f),
+                    )
+                    RemoteHintFooter()
                 }
+
+                ScreenMode.PLAYER -> PlayerScreen(
+                    state = state,
+                    player = viewModel.player,
+                    onBackToBrowser = viewModel::returnToBrowser,
+                    onSelectTargetFps = viewModel::selectTargetFps,
+                    onSelectPreset = viewModel::selectPreset,
+                    onUpdateMemcConfig = viewModel::updateMemcConfig,
+                    onResetMemcDefaults = viewModel::resetMemcDefaults,
+                    onToggleSplitCompare = viewModel::toggleSplitComparison,
+                    onTogglePlayPause = viewModel::togglePlayPause,
+                    onSeekBy = viewModel::seekBy,
+                    onSeekTo = viewModel::seekTo,
+                    onSetAspectMode = viewModel::setAspectMode,
+                    onSetPlaybackSpeed = viewModel::setPlaybackSpeed,
+                    onSelectAudioTrack = viewModel::selectAudioTrack,
+                    onSelectSubtitleTrack = viewModel::selectSubtitleTrack,
+                )
+            }
+        }
+
+        if (showBrowserMemcDialog && state.screenMode == ScreenMode.BROWSER) {
+            MemcSettingsDialog(
+                config = state.memcConfig,
+                telemetry = state.telemetry,
+                displayReport = state.displayReport,
+                onSelectPreset = viewModel::selectPreset,
+                onSelectTargetFps = viewModel::selectTargetFps,
+                onUpdateConfig = viewModel::updateMemcConfig,
+                onResetDefaults = viewModel::resetMemcDefaults,
+                onDismiss = { showBrowserMemcDialog = false },
+            )
+        }
+
+        if (showAddStreamDialog && state.screenMode == ScreenMode.BROWSER) {
+            AddStreamUrlDialog(
+                urlInput = state.customStreamUrlInput,
+                onUrlChange = viewModel::updateCustomUrlInput,
+                onPlayUrl = { url ->
+                    showAddStreamDialog = false
+                    viewModel.playCustomStreamUrl(url)
+                },
+                onDismiss = { showAddStreamDialog = false },
+            )
+        }
+
+        AnimatedVisibility(
+            visible = state.statusBanner != null,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 12.dp, start = 24.dp, end = 24.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(CardHighlight)
+                    .border(1.5.dp, ElectricBlue, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+            ) {
+                Text(
+                    text = state.statusBanner ?: "",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = TextPrimary,
+                )
             }
         }
 

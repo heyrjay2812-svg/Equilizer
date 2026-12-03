@@ -3,6 +3,7 @@ package com.example.memc
 import com.example.model.DisplayModeSummary
 import com.example.model.MemcConfig
 import com.example.model.MemcTargetFps
+import com.example.model.VideoAspectMode
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -29,7 +30,6 @@ object MemcMath {
         val safeInterval = sourceIntervalNs.coerceIn(4_000_000L, 120_000_000L)
         val rawPhase = (elapsedSinceSourceNs.toFloat() / safeInterval.toFloat()).coerceIn(0f, 1f)
 
-        // Quantize phase smoothly to target FPS cadence (e.g. 24 -> 120 = 5 steps: 0.2, 0.4, 0.6, 0.8, 1.0)
         val stepCount = if (measuredSourceFps > 1f) {
             (targetFps / measuredSourceFps).coerceIn(1f, 8f)
         } else {
@@ -45,18 +45,11 @@ object MemcMath {
         return (1f - authority) * 1.0f + authority * quantized
     }
 
-    /**
-     * Returns minimum nanoseconds between rendered output frames for the requested target FPS.
-     */
     fun targetFrameIntervalNs(targetFps: MemcTargetFps): Long {
         val fps = if (targetFps == MemcTargetFps.SOURCE) 60f else targetFps.fps
         return (1_000_000_000.0 / fps.coerceIn(24f, 120f)).toLong()
     }
 
-    /**
-     * Picks the best display mode matching current resolution and closest/highest refresh rate
-     * up to the desired MEMC target FPS (e.g. 120 Hz if available, else 90 Hz / 60 Hz).
-     */
     fun selectPreferredDisplayModeId(
         modes: List<DisplayModeSummary>,
         currentWidth: Int,
@@ -67,7 +60,6 @@ object MemcMath {
         val sameRes = modes.filter { it.width == currentWidth && it.height == currentHeight }
         val pool = sameRes.ifEmpty { modes }
         val desired = targetFps.coerceIn(48f, 120f)
-        // Prefer modes >= desired - 1 Hz (picking closest above), otherwise highest refresh rate available
         val meetingTarget = pool.filter { it.refreshRateHz >= desired - 1f }
         val chosen = if (meetingTarget.isNotEmpty()) {
             meetingTarget.minByOrNull { abs(it.refreshRateHz - desired) }
@@ -78,27 +70,42 @@ object MemcMath {
     }
 
     /**
-     * Computes aspect-fit GL viewport rectangle (x, y, width, height) inside the SurfaceView.
+     * Computes GL viewport rectangle (x, y, width, height) inside the view surface,
+     * supporting both FIT (letterbox/pillarbox) and FILL (center-crop full TV screen).
      */
     fun computeAspectFitViewport(
         videoWidth: Int,
         videoHeight: Int,
         surfaceWidth: Int,
         surfaceHeight: Int,
+        aspectMode: VideoAspectMode = VideoAspectMode.FIT,
     ): IntArray {
         if (videoWidth <= 0 || videoHeight <= 0 || surfaceWidth <= 0 || surfaceHeight <= 0) {
             return intArrayOf(0, 0, surfaceWidth.coerceAtLeast(1), surfaceHeight.coerceAtLeast(1))
         }
         val videoAspect = videoWidth.toFloat() / videoHeight.toFloat()
         val surfaceAspect = surfaceWidth.toFloat() / surfaceHeight.toFloat()
-        return if (videoAspect > surfaceAspect) {
-            val h = (surfaceWidth / videoAspect).roundToInt().coerceIn(1, surfaceHeight)
-            val y = (surfaceHeight - h) / 2
-            intArrayOf(0, y, surfaceWidth, h)
+        return if (aspectMode == VideoAspectMode.FIT) {
+            if (videoAspect > surfaceAspect) {
+                val h = (surfaceWidth / videoAspect).roundToInt().coerceIn(1, surfaceHeight)
+                val y = (surfaceHeight - h) / 2
+                intArrayOf(0, y, surfaceWidth, h)
+            } else {
+                val w = (surfaceHeight * videoAspect).roundToInt().coerceIn(1, surfaceWidth)
+                val x = (surfaceWidth - w) / 2
+                intArrayOf(x, 0, w, surfaceHeight)
+            }
         } else {
-            val w = (surfaceHeight * videoAspect).roundToInt().coerceIn(1, surfaceWidth)
-            val x = (surfaceWidth - w) / 2
-            intArrayOf(x, 0, w, surfaceHeight)
+            // FILL / center-crop
+            if (videoAspect > surfaceAspect) {
+                val w = (surfaceHeight * videoAspect).roundToInt().coerceAtLeast(surfaceWidth)
+                val x = (surfaceWidth - w) / 2
+                intArrayOf(x, 0, w, surfaceHeight)
+            } else {
+                val h = (surfaceWidth / videoAspect).roundToInt().coerceAtLeast(surfaceHeight)
+                val y = (surfaceHeight - h) / 2
+                intArrayOf(0, y, surfaceWidth, h)
+            }
         }
     }
 

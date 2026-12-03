@@ -17,6 +17,7 @@ import android.view.Surface
 import com.example.model.MemcConfig
 import com.example.model.MemcTargetFps
 import com.example.model.MemcTelemetry
+import com.example.model.VideoAspectMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -50,6 +51,7 @@ class MemcGlRenderer(
     @Volatile private var calibrationPlaying = true
     @Volatile private var videoWidth = 1920
     @Volatile private var videoHeight = 1080
+    @Volatile private var aspectMode = VideoAspectMode.FIT
 
     private var thread: HandlerThread? = null
     private var handler: Handler? = null
@@ -152,6 +154,10 @@ class MemcGlRenderer(
             videoWidth = width
             videoHeight = height
         }
+    }
+
+    fun setAspectMode(mode: VideoAspectMode) {
+        aspectMode = mode
     }
 
     fun attachOutputSurface(surface: Surface, width: Int, height: Int) {
@@ -578,6 +584,7 @@ class MemcGlRenderer(
             videoHeight = if (calibrationModeActive) 1080 else videoHeight,
             surfaceWidth = outputWidth,
             surfaceHeight = outputHeight,
+            aspectMode = aspectMode,
         )
         GLES30.glViewport(vp[0], vp[1], vp[2], vp[3])
 

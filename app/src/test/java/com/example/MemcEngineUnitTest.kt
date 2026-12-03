@@ -5,7 +5,8 @@ import com.example.model.DisplayModeSummary
 import com.example.model.MemcConfig
 import com.example.model.MemcPreset
 import com.example.model.MemcTargetFps
-import com.example.model.NavDestination
+import com.example.model.ScreenMode
+import com.example.model.VideoAspectMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -14,15 +15,13 @@ import org.junit.Test
 class MemcEngineUnitTest {
 
     @Test
-    fun navigationAndPresets_areConfiguredFor120FpsMemc() {
+    fun screenModesAndPresets_areConfiguredFor120FpsMemc() {
         assertEquals(
             listOf(
-                NavDestination.PLAYER,
-                NavDestination.LIBRARY,
-                NavDestination.MEMC_STUDIO,
-                NavDestination.DISPLAY_INFO,
+                ScreenMode.BROWSER,
+                ScreenMode.PLAYER,
             ),
-            NavDestination.entries,
+            ScreenMode.entries,
         )
 
         val off = MemcConfig.forPreset(MemcPreset.OFF)
@@ -77,12 +76,19 @@ class MemcEngineUnitTest {
     }
 
     @Test
-    fun aspectFitViewport_preservesVideoAspectInsideTvScreen() {
-        // 16:9 video inside 4:3 screen -> letterboxed vertically
-        val vp = MemcMath.computeAspectFitViewport(1920, 1080, 1600, 1200)
-        assertEquals(0, vp[0])
-        assertEquals(150, vp[1])
-        assertEquals(1600, vp[2])
-        assertEquals(900, vp[3])
+    fun aspectViewport_supportsBothFitAndFillModes() {
+        // 16:9 video inside 4:3 screen -> letterboxed vertically in FIT mode
+        val fitVp = MemcMath.computeAspectFitViewport(1920, 1080, 1600, 1200, VideoAspectMode.FIT)
+        assertEquals(0, fitVp[0])
+        assertEquals(150, fitVp[1])
+        assertEquals(1600, fitVp[2])
+        assertEquals(900, fitVp[3])
+
+        // 16:9 video inside 4:3 screen -> center-cropped horizontally in FILL mode
+        val fillVp = MemcMath.computeAspectFitViewport(1920, 1080, 1600, 1200, VideoAspectMode.FILL)
+        assertEquals(-266, fillVp[0])
+        assertEquals(0, fillVp[1])
+        assertEquals(2133, fillVp[2])
+        assertEquals(1200, fillVp[3])
     }
 }

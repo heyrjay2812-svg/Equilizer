@@ -11,8 +11,16 @@ import com.example.model.MemcPreset
 import com.example.model.MemcTargetFps
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
 
 private val Context.memcDataStore by preferencesDataStore(name = "motion_tv_120_prefs")
+
+data class SavedStreamEntry(
+    val url: String,
+    val title: String,
+    val isLocal: Boolean,
+)
 
 class MemcPreferencesStore(private val context: Context) {
 
@@ -29,6 +37,8 @@ class MemcPreferencesStore(private val context: Context) {
         val AUTO_REFRESH = booleanPreferencesKey("memc_auto_refresh")
         val SHOW_HUD = booleanPreferencesKey("memc_show_hud")
         val LAST_CUSTOM_URL = stringPreferencesKey("memc_last_custom_url")
+        val RESUME_MAP_JSON = stringPreferencesKey("nova_resume_positions_json")
+        val SAVED_ITEMS_JSON = stringPreferencesKey("nova_saved_items_json")
     }
 
     val configFlow: Flow<MemcConfig> = context.memcDataStore.data.map { prefs ->
@@ -59,6 +69,37 @@ class MemcPreferencesStore(private val context: Context) {
         prefs[Keys.LAST_CUSTOM_URL].orEmpty()
     }
 
+    val resumePositionsFlow: Flow<Map<String, Long>> = context.memcDataStore.data.map { prefs ->
+        val raw = prefs[Keys.RESUME_MAP_JSON].orEmpty()
+        if (raw.isBlank()) return@map emptyMap()
+        runCatching {
+            val obj = JSONObject(raw)
+            buildMap {
+                obj.keys().forEach { k -> put(k, obj.optLong(k, 0L)) }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    val savedItemsFlow: Flow<List<SavedStreamEntry>> = context.memcDataStore.data.map { prefs ->
+        val raw = prefs[Keys.SAVED_ITEMS_JSON].orEmpty()
+        if (raw.isBlank()) return@map emptyList()
+        runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    add(
+                        SavedStreamEntry(
+                            url = o.getString("url"),
+                            title = o.getString("title"),
+                            isLocal = o.optBoolean("isLocal", false),
+                        ),
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
     suspend fun saveConfig(config: MemcConfig) {
         context.memcDataStore.edit { prefs ->
             prefs[Keys.ENABLED] = config.enabled
@@ -78,6 +119,46 @@ class MemcPreferencesStore(private val context: Context) {
     suspend fun saveCustomUrl(url: String) {
         context.memcDataStore.edit { prefs ->
             prefs[Keys.LAST_CUSTOM_URL] = url
+        }
+    }
+
+    suspend fun saveResumePosition(videoUrl: String, positionMs: Long) {
+        context.memcDataStore.edit { prefs ->
+            val currentRaw = prefs[Keys.RESUME_MAP_JSON].orEmpty()
+            val obj = runCatching { JSONObject(currentRaw) }.getOrElse { JSONObject() }
+            if (positionMs <= 2_000L) {
+                obj.remove(videoUrl)
+            } else {
+                obj.put(videoUrl, positionMs)
+            }
+            prefs[Keys.RESUME_MAP_JSON] = obj.toString()
+        }
+    }
+
+    suspend fun addSavedItem(entry: SavedStreamEntry) {
+        context.memcDataStore.edit { prefs ->
+            val currentRaw = prefs[Keys.SAVED_ITEMS_JSON].orEmpty()
+            val arr = runCatching { JSONArray(currentRaw) }.getOrElse { JSONArray() }
+            val filtered = mutableListOf<SavedStreamEntry>()
+            filtered += entry
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val u = o.optString("url")
+                if (u.isNotBlank() && u != entry.url && filtered.size < 20) {
+                    filtered += SavedStreamEntry(u, o.optString("title", u), o.optBoolean("isLocal", false))
+                }
+            }
+            val out = JSONArray()
+            filtered.forEach { item ->
+                out.put(
+                    JSONObject().apply {
+                        put("url", item.url)
+                        put("title", item.title)
+                        put("isLocal", item.isLocal)
+                    },
+                )
+            }
+            prefs[Keys.SAVED_ITEMS_JSON] = out.toString()
         }
     }
 }

@@ -145,6 +145,7 @@ fun TvFocusCard(
             .clip(shape)
             .background(bgColor)
             .border(borderWidth, borderColor, shape)
+            .focusable(interactionSource = interactionSource)
             .onPreviewKeyEvent { keyEvent ->
                 if (keyEvent.type == KeyEventType.KeyUp &&
                     (keyEvent.key == Key.DirectionCenter ||
@@ -208,6 +209,7 @@ fun TvActionButton(
             .clip(shape)
             .background(bgColor)
             .border(if (isFocused) 2.5.dp else 1.2.dp, borderColor, shape)
+            .focusable(interactionSource = interactionSource)
             .onPreviewKeyEvent { event ->
                 if (event.type == KeyEventType.KeyUp &&
                     (event.key == Key.DirectionCenter ||
@@ -279,6 +281,7 @@ fun TvSwitchRow(
             .clip(shape)
             .background(bgColor)
             .border(if (isFocused) 2.5.dp else 1.dp, borderColor, shape)
+            .focusable(interactionSource = interactionSource)
             .onPreviewKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown) {
                     when (event.key) {

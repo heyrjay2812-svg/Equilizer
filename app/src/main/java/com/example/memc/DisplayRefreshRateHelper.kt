@@ -12,7 +12,7 @@ import kotlin.math.roundToInt
 
 object DisplayRefreshRateHelper {
 
-    fun inspectDisplay(context: Context): DisplayRefreshReport {
+    fun inspectDisplay(context: Context): DisplayRefreshReport = runCatching {
         val dm = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
         val display: Display? = dm?.getDisplay(Display.DEFAULT_DISPLAY)
             ?: @Suppress("DEPRECATION") (context as? Activity)?.windowManager?.defaultDisplay
@@ -24,7 +24,7 @@ object DisplayRefreshRateHelper {
         }
 
         val activeMode = display.mode
-        val supported = display.supportedModes.map { mode ->
+        val supported = display.supportedModes.orEmpty().map { mode ->
             DisplayModeSummary(
                 modeId = mode.modeId,
                 width = mode.physicalWidth,
@@ -44,7 +44,7 @@ object DisplayRefreshRateHelper {
             else -> "Display panel max refresh is ${maxHz.roundToInt()} Hz. GPU MEMC runs real-time optical flow up to 120 FPS pipeline and outputs cleanly synced frames."
         }
 
-        return DisplayRefreshReport(
+        DisplayRefreshReport(
             displayName = display.name ?: "Android TV Display",
             currentRefreshHz = activeMode.refreshRate,
             maxSupportedHz = maxHz,
@@ -54,6 +54,10 @@ object DisplayRefreshRateHelper {
             activeResolution = "${activeMode.physicalWidth} × ${activeMode.physicalHeight}",
             supportedModes = supported,
             statusNote = note,
+        )
+    }.getOrElse {
+        DisplayRefreshReport(
+            statusNote = "Standard 60 Hz display pacing active.",
         )
     }
 
@@ -83,12 +87,13 @@ object DisplayRefreshRateHelper {
 
         if (autoSwitch) {
             val report = inspectDisplay(activity)
-            if (report.maxSupportedHz > report.currentRefreshHz + 1f) {
+            if (report.maxSupportedHz > report.currentRefreshHz + 5f && desiredFps > report.currentRefreshHz + 5f) {
                 val currentMode = report.supportedModes.firstOrNull { it.isActive }
                 val currentW = currentMode?.width ?: 1920
                 val currentH = currentMode?.height ?: 1080
+                val sameResModes = report.supportedModes.filter { it.width == currentW && it.height == currentH }
                 val bestModeId = MemcMath.selectPreferredDisplayModeId(
-                    modes = report.supportedModes,
+                    modes = sameResModes,
                     currentWidth = currentW,
                     currentHeight = currentH,
                     targetFps = desiredFps,

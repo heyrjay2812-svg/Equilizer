@@ -113,6 +113,14 @@ fun MotionTvApp(
         }
     }
 
+    val fallbackGetContentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent(),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.playLocalVideoUri(uri)
+        }
+    }
+
     BackHandler(enabled = state.screenMode == ScreenMode.PLAYER && !showSplash) {
         viewModel.returnToBrowser()
     }
@@ -134,7 +142,17 @@ fun MotionTvApp(
                     NovaBrowserScreen(
                         state = state,
                         onSelectVideo = viewModel::openPlayerForVideo,
-                        onOpenLocalVideo = { openVideoLauncher.launch(arrayOf("*/*")) },
+                        onOpenLocalVideo = {
+                            runCatching {
+                                openVideoLauncher.launch(arrayOf("*/*"))
+                            }.onFailure {
+                                runCatching {
+                                    fallbackGetContentLauncher.launch("video/*")
+                                }.onFailure {
+                                    viewModel.showInfoBanner("No system file picker on this TV. Use Stream URL or open media from a File Manager app.")
+                                }
+                            }
+                        },
                         onOpenStreamDialog = { showAddStreamDialog = true },
                         onOpenMemcDialog = { showBrowserMemcDialog = true },
                         onSelectFilter = viewModel::setFilter,

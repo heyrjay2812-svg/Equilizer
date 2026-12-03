@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.Surface
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -23,7 +24,12 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.audio.AudioRendererEventListener
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.video.VideoRendererEventListener
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import com.example.memc.MemcGlRenderer
@@ -35,8 +41,9 @@ import com.example.model.PlaybackSnapshot
 import com.example.model.VideoAspectMode
 import com.example.model.VideoCatalogItem
 import com.example.model.VideoSourceType
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegAudioRenderer
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegLibrary
-import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegVideoRenderer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -52,13 +59,84 @@ import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
 @OptIn(UnstableApi::class)
+private class SafeNextRenderersFactory(
+    context: Context,
+    private val ffmpegAvailable: Boolean,
+) : DefaultRenderersFactory(context) {
+
+    override fun buildAudioRenderers(
+        context: Context,
+        extensionRendererMode: Int,
+        mediaCodecSelector: MediaCodecSelector,
+        enableDecoderFallback: Boolean,
+        audioSink: AudioSink,
+        eventHandler: Handler,
+        eventListener: AudioRendererEventListener,
+        out: ArrayList<Renderer>,
+    ) {
+        super.buildAudioRenderers(
+            context,
+            extensionRendererMode,
+            mediaCodecSelector,
+            enableDecoderFallback,
+            audioSink,
+            eventHandler,
+            eventListener,
+            out,
+        )
+        if (!ffmpegAvailable || extensionRendererMode == EXTENSION_RENDERER_MODE_OFF) return
+        try {
+            val renderer = FfmpegAudioRenderer(eventHandler, eventListener, audioSink)
+            val idx = if (extensionRendererMode == EXTENSION_RENDERER_MODE_PREFER) 0 else out.size
+            out.add(idx.coerceIn(0, out.size), renderer)
+        } catch (t: Throwable) {
+            Log.w("SafeRenderers", "FFmpeg audio renderer skipped: ${t.message}")
+        }
+    }
+
+    override fun buildVideoRenderers(
+        context: Context,
+        extensionRendererMode: Int,
+        mediaCodecSelector: MediaCodecSelector,
+        enableDecoderFallback: Boolean,
+        eventHandler: Handler,
+        eventListener: VideoRendererEventListener,
+        allowedVideoJoiningTimeMs: Long,
+        out: ArrayList<Renderer>,
+    ) {
+        super.buildVideoRenderers(
+            context,
+            extensionRendererMode,
+            mediaCodecSelector,
+            enableDecoderFallback,
+            eventHandler,
+            eventListener,
+            allowedVideoJoiningTimeMs,
+            out,
+        )
+        if (!ffmpegAvailable || extensionRendererMode == EXTENSION_RENDERER_MODE_OFF) return
+        try {
+            val renderer = FfmpegVideoRenderer(allowedVideoJoiningTimeMs, eventHandler, eventListener, 50)
+            val idx = if (extensionRendererMode == EXTENSION_RENDERER_MODE_PREFER) 0 else out.size
+            out.add(idx.coerceIn(0, out.size), renderer)
+        } catch (t: Throwable) {
+            Log.w("SafeRenderers", "FFmpeg video renderer skipped: ${t.message}")
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
 class MotionVideoPlayer(context: Context) {
 
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    private val ffmpegReady: Boolean = runCatching { FfmpegLibrary.isAvailable() }.getOrDefault(false)
+    private val ffmpegReady: Boolean = runCatching {
+        // Explicit topological order prevents dlopen failures on Android 7/8 TV boxes (e.g. Mi Box)
+        FfmpegLibrary.setLibraries("avutil", "swresample", "swscale", "avcodec", "media3ext")
+        FfmpegLibrary.isAvailable()
+    }.getOrDefault(false)
 
     private val _playback = MutableStateFlow(PlaybackSnapshot(ffmpegAvailable = ffmpegReady))
     val playback: StateFlow<PlaybackSnapshot> = _playback.asStateFlow()
@@ -83,7 +161,7 @@ class MotionVideoPlayer(context: Context) {
         onDecoderSurfaceAvailable = { surface ->
             mainHandler.post {
                 decoderSurface = surface
-                exoPlayer.setVideoSurface(surface)
+                runCatching { exoPlayer.setVideoSurface(surface) }
             }
         },
     )
@@ -102,12 +180,12 @@ class MotionVideoPlayer(context: Context) {
         savedTrackParams: TrackSelectionParameters? = null,
         savedSpeed: Float = 1.0f,
     ): ExoPlayer {
-        val renderersFactory = NextRenderersFactory(appContext)
+        val renderersFactory = SafeNextRenderersFactory(appContext, ffmpegReady)
             .setExtensionRendererMode(
-                if (preferFfmpeg) {
-                    DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
-                } else {
-                    DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+                when {
+                    !ffmpegReady -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
+                    preferFfmpeg -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+                    else -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
                 },
             )
             .setEnableDecoderFallback(true)
@@ -125,8 +203,9 @@ class MotionVideoPlayer(context: Context) {
         val dataSourceFactory = DefaultDataSource.Factory(appContext, okHttpFactory)
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
 
+        // Balanced buffer limits for 1.5GB-2GB RAM Android TV boxes (Mi Box) + phones
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15_000, 60_000, 1_500, 3_000)
+            .setBufferDurationsMs(10_000, 30_000, 1_500, 3_000)
             .build()
 
         val audioAttrs = AudioAttributes.Builder()
@@ -258,7 +337,6 @@ class MotionVideoPlayer(context: Context) {
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            // Automatically retry once with FFmpeg preferred if hardware codec fails on an exotic stream
             if (!isCalibrationItem() && !preferFfmpegDecoder && !autoFallbackAttemptedForItem && ffmpegReady) {
                 autoFallbackAttemptedForItem = true
                 val resumeAt = exoPlayer.currentPosition.coerceAtLeast(pendingResumeMs)
@@ -368,7 +446,7 @@ class MotionVideoPlayer(context: Context) {
                     isAudioOnly = false,
                     activeCues = emptyList(),
                     errorMessage = null,
-                    videoCodec = "Media3 + FFmpeg",
+                    videoCodec = if (ffmpegReady) "Media3 + FFmpeg" else "Media3 Hardware",
                 )
             }
         }

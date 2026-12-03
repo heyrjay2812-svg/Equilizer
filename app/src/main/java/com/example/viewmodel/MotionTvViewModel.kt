@@ -63,40 +63,44 @@ class MotionTvViewModel(application: Application) : AndroidViewModel(application
     init {
         refreshDisplayReport()
         viewModelScope.launch {
-            val savedConfig = store.configFlow.first()
-            val savedUrl = store.lastCustomUrlFlow.first()
-            val resumeMap = store.resumePositionsFlow.first()
-            val savedEntries = store.savedItemsFlow.first()
+            runCatching {
+                val savedConfig = store.configFlow.first()
+                val savedUrl = store.lastCustomUrlFlow.first()
+                val resumeMap = store.resumePositionsFlow.first()
+                val savedEntries = store.savedItemsFlow.first()
 
-            val customItems = savedEntries.map { e ->
-                VideoCatalogItem(
-                    id = "saved_${e.url.hashCode()}",
-                    title = e.title,
-                    subtitle = if (e.isLocal) "Local device video" else e.url,
-                    url = e.url,
-                    sourceType = if (e.isLocal) VideoSourceType.LOCAL_FILE else VideoSourceType.NETWORK_STREAM,
-                    nominalFps = 24f,
-                    badge = if (e.isLocal) "LOCAL" else "STREAM",
-                    resumePositionMs = resumeMap[e.url] ?: 0L,
-                )
+                val customItems = savedEntries.map { e ->
+                    VideoCatalogItem(
+                        id = "saved_${e.url.hashCode()}",
+                        title = e.title,
+                        subtitle = if (e.isLocal) "Local device video" else e.url,
+                        url = e.url,
+                        sourceType = if (e.isLocal) VideoSourceType.LOCAL_FILE else VideoSourceType.NETWORK_STREAM,
+                        nominalFps = 24f,
+                        badge = if (e.isLocal) "LOCAL" else "STREAM",
+                        resumePositionMs = resumeMap[e.url] ?: 0L,
+                    )
+                }
+
+                val mergedCatalog = (customItems + BuiltInVideos.STREAMS)
+                    .distinctBy { it.url }
+                    .map { item -> item.copy(resumePositionMs = resumeMap[item.url] ?: 0L) }
+
+                val continueItem = mergedCatalog.firstOrNull { it.resumePositionMs > 2_000L } ?: mergedCatalog.first()
+
+                _uiState.update {
+                    it.copy(
+                        initialized = true,
+                        memcConfig = savedConfig,
+                        customStreamUrlInput = savedUrl,
+                        catalog = mergedCatalog,
+                        activeVideo = continueItem,
+                    )
+                }
+                player.updateMemcConfig(savedConfig)
+            }.onFailure {
+                _uiState.update { st -> st.copy(initialized = true) }
             }
-
-            val mergedCatalog = (customItems + BuiltInVideos.STREAMS)
-                .distinctBy { it.url }
-                .map { item -> item.copy(resumePositionMs = resumeMap[item.url] ?: 0L) }
-
-            val continueItem = mergedCatalog.firstOrNull { it.resumePositionMs > 2_000L } ?: mergedCatalog.first()
-
-            _uiState.update {
-                it.copy(
-                    initialized = true,
-                    memcConfig = savedConfig,
-                    customStreamUrlInput = savedUrl,
-                    catalog = mergedCatalog,
-                    activeVideo = continueItem,
-                )
-            }
-            player.updateMemcConfig(savedConfig)
         }
         viewModelScope.launch {
             player.playback.collect { pb ->
@@ -260,6 +264,10 @@ class MotionTvViewModel(application: Application) : AndroidViewModel(application
 
     fun clearBanner() {
         _uiState.update { it.copy(statusBanner = null) }
+    }
+
+    fun showInfoBanner(msg: String) {
+        setBanner(msg)
     }
 
     private fun setBanner(msg: String) {

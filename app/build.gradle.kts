@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.raissaequalizer.rxpqzt"
     minSdk = 24
     targetSdk = 36
-    versionCode = 6
-    versionName = "2.2.0"
+    versionCode = 7
+    versionName = "2.2.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -67,6 +67,11 @@ android {
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
+  }
+  packaging {
+    jniLibs {
+      useLegacyPackaging = true
+    }
   }
 }
 

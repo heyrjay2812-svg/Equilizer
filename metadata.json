@@ -1,0 +1,6 @@
+{
+  "name": "MotionTV 120",
+  "description": "Android TV and mobile video player with real-time GPU MEMC optical-flow motion interpolation up to 120 FPS.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,6 +1,6 @@
 {
-  "name": "MotionTV 120",
-  "description": "Android TV and mobile video player with real-time GPU MEMC optical-flow motion interpolation up to 120 FPS.",
+  "name": "Raissa Equalizer",
+  "description": "Master system-wide 10-band audio equalizer, 3D surround spatializer, and bass booster for Android TV and phone.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -1,59 +1,57 @@
 package com.example
 
-import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
-import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Equalizer
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.model.ScreenMode
-import com.example.ui.components.AddStreamUrlDialog
-import com.example.ui.components.MemcSettingsDialog
-import com.example.ui.components.MotionSplashOverlay
-import com.example.ui.components.RemoteHintFooter
-import com.example.ui.screens.NovaBrowserScreen
-import com.example.ui.screens.PlayerScreen
+import com.example.model.AudioEqualizerConfig
+import com.example.model.AudioPreset
+import com.example.player.AudioEqualizerEngine
+import com.example.ui.components.TvActionButton
+import com.example.ui.components.TvSlider
+import com.example.ui.components.TvSwitchRow
 import com.example.ui.theme.CardHighlight
+import com.example.ui.theme.DeepSurface
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.RaissaEqualizerTheme
+import com.example.ui.theme.SubtleBorder
 import com.example.ui.theme.TextPrimary
-import com.example.viewmodel.MotionTvViewModel
-import kotlinx.coroutines.delay
+import com.example.ui.theme.TextSecondary
+import com.example.viewmodel.EqualizerViewModel
+import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
-    private var incomingVideoUri by mutableStateOf<android.net.Uri?>(null)
+    private val audioEngine = AudioEqualizerEngine()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -61,243 +59,225 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
-        if (intent?.action == Intent.ACTION_VIEW) {
-            incomingVideoUri = intent.data
-        }
+        // Attach system-wide session 0 for full system audio control on Android TV & phone
+        audioEngine.attachSession(0, AudioEqualizerConfig())
+
         setContent {
             RaissaEqualizerTheme {
-                MotionTvApp(incomingVideoUri = incomingVideoUri)
+                EqualizerMainScreen(
+                    onConfigChanged = { config ->
+                        audioEngine.applyConfig(config)
+                    }
+                )
             }
         }
     }
 
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        if (intent.action == Intent.ACTION_VIEW) {
-            incomingVideoUri = intent.data
-        }
+    override fun onDestroy() {
+        super.onDestroy()
+        audioEngine.release()
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun MotionTvApp(
-    incomingVideoUri: android.net.Uri? = null,
-    viewModel: MotionTvViewModel = viewModel(),
+fun EqualizerMainScreen(
+    onConfigChanged: (AudioEqualizerConfig) -> Unit,
+    viewModel: EqualizerViewModel = viewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
-    var showSplash by remember { mutableStateOf(true) }
-    var showBrowserMemcDialog by remember { mutableStateOf(false) }
-    var showAddStreamDialog by remember { mutableStateOf(false) }
-    var showAudioEqDialog by remember { mutableStateOf(false) }
-
-    LaunchedEffect(Unit) {
-        delay(1100)
-        showSplash = false
+    LaunchedEffect(state.audioConfig) {
+        onConfigChanged(state.audioConfig)
     }
 
-    LaunchedEffect(incomingVideoUri) {
-        incomingVideoUri?.let { uri ->
-            viewModel.playLocalVideoUri(uri)
-        }
-    }
-
-    LaunchedEffect(state.statusBanner) {
-        if (state.statusBanner != null) {
-            delay(2500)
-            viewModel.clearBanner()
-        }
-    }
-
-    val openVideoLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri != null) {
-            viewModel.playLocalVideoUri(uri)
-        }
-    }
-
-    val fallbackGetContentLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent(),
-    ) { uri ->
-        if (uri != null) {
-            viewModel.playLocalVideoUri(uri)
-        }
-    }
-
-    BackHandler(enabled = state.screenMode == ScreenMode.PLAYER && !showSplash) {
-        viewModel.returnToBrowser()
-    }
+    val bandLabels = listOf("32Hz", "64Hz", "125Hz", "250Hz", "500Hz", "1kHz", "2kHz", "4kHz", "8kHz", "16kHz")
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(ObsidianBlack),
+            .background(ObsidianBlack)
+            .padding(24.dp),
     ) {
-        AnimatedContent(
-            targetState = state.screenMode,
-            transitionSpec = {
-                fadeIn(tween(180)) togetherWith fadeOut(tween(140))
-            },
-            label = "nova_screen_mode",
-        ) { mode ->
-            when (mode) {
-                ScreenMode.BROWSER -> Column(modifier = Modifier.fillMaxSize()) {
-                    NovaBrowserScreen(
-                        state = state,
-                        onSelectVideo = viewModel::openPlayerForVideo,
-                        onOpenLocalVideo = {
-                            runCatching {
-                                openVideoLauncher.launch(arrayOf("*/*"))
-                            }.onFailure {
-                                runCatching {
-                                    fallbackGetContentLauncher.launch("video/*")
-                                }.onFailure {
-                                    viewModel.showInfoBanner("No system file picker on this TV. Use Stream URL or open media from a File Manager app.")
-                                }
-                            }
-                        },
-                        onOpenStreamDialog = { showAddStreamDialog = true },
-                        onOpenMemcDialog = { showBrowserMemcDialog = true },
-                        onOpenAudioEqDialog = { showAudioEqDialog = true },
-                        onSelectFilter = viewModel::setFilter,
-                        onSearchChange = viewModel::setSearchQuery,
-                        modifier = Modifier.weight(1f),
-                    )
-                    RemoteHintFooter()
-                }
-
-                ScreenMode.PLAYER -> PlayerScreen(
-                    state = state,
-                    player = viewModel.player,
-                    onBackToBrowser = viewModel::returnToBrowser,
-                    onSelectTargetFps = viewModel::selectTargetFps,
-                    onSelectPreset = viewModel::selectPreset,
-                    onUpdateMemcConfig = viewModel::updateMemcConfig,
-                    onResetMemcDefaults = viewModel::resetMemcDefaults,
-                    onToggleSplitCompare = viewModel::toggleSplitComparison,
-                    onTogglePlayPause = viewModel::togglePlayPause,
-                    onSeekBy = viewModel::seekBy,
-                    onSeekTo = viewModel::seekTo,
-                    onSetAspectMode = viewModel::setAspectMode,
-                    onSetPlaybackSpeed = viewModel::setPlaybackSpeed,
-                    onSelectPreferFfmpeg = viewModel::setPreferFfmpegDecoder,
-                    onSelectAudioTrack = viewModel::selectAudioTrack,
-                    onSelectSubtitleTrack = viewModel::selectSubtitleTrack,
-                    onOpenAudioEqDialog = { showAudioEqDialog = true },
-                )
-            }
-        }
-
-        if (showBrowserMemcDialog && state.screenMode == ScreenMode.BROWSER) {
-            MemcSettingsDialog(
-                config = state.memcConfig,
-                telemetry = state.telemetry,
-                displayReport = state.displayReport,
-                onSelectPreset = viewModel::selectPreset,
-                onSelectTargetFps = viewModel::selectTargetFps,
-                onUpdateConfig = viewModel::updateMemcConfig,
-                onResetDefaults = viewModel::resetMemcDefaults,
-                onDismiss = { showBrowserMemcDialog = false },
-            )
-        }
-
-        if (showAddStreamDialog && state.screenMode == ScreenMode.BROWSER) {
-            AddStreamUrlDialog(
-                urlInput = state.customStreamUrlInput,
-                onUrlChange = viewModel::updateCustomUrlInput,
-                onPlayUrl = { url ->
-                    showAddStreamDialog = false
-                    viewModel.playCustomStreamUrl(url)
-                },
-                onDismiss = { showAddStreamDialog = false },
-            )
-        }
-
-        if (showAudioEqDialog) {
-            com.example.ui.components.AudioEqualizerDialog(
-                config = state.audioConfig,
-                onSelectPreset = viewModel::selectAudioPreset,
-                onUpdateConfig = viewModel::updateAudioConfig,
-                onResetDefaults = viewModel::resetAudioConfig,
-                onDismiss = { showAudioEqDialog = false },
-            )
-        }
-
-        AnimatedVisibility(
-            visible = state.statusBanner != null,
-            enter = fadeIn(),
-            exit = fadeOut(),
+        Column(
             modifier = Modifier
-                .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .padding(top = 12.dp, start = 24.dp, end = 24.dp),
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(CardHighlight)
-                    .border(1.5.dp, ElectricBlue, RoundedCornerShape(12.dp))
-                    .padding(horizontal = 18.dp, vertical = 10.dp),
+            // Header Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = state.statusBanner ?: "",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = TextPrimary,
-                )
-            }
-        }
-
-        val crashLog = state.lastCrashLog
-        if (crashLog != null && !showSplash && state.screenMode == ScreenMode.BROWSER) {
-            val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-            androidx.compose.ui.window.Dialog(onDismissRequest = viewModel::dismissCrashLog) {
-                Column(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(com.example.ui.theme.DeepSurface)
-                        .border(1.5.dp, com.example.ui.theme.PeakRed, RoundedCornerShape(16.dp))
-                        .padding(18.dp),
-                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
-                ) {
+                Column {
                     Text(
-                        text = "PREVIOUS SESSION DIAGNOSTIC",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = com.example.ui.theme.PeakRed,
-                    )
-                    Text(
-                        text = crashLog.take(700),
-                        style = MaterialTheme.typography.labelSmall,
+                        text = "RAISSA EQUALIZER PRO",
+                        style = MaterialTheme.typography.headlineLarge,
                         color = TextPrimary,
                     )
-                    androidx.compose.foundation.layout.Row(
-                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
-                    ) {
-                        com.example.ui.components.TvActionButton(
-                            label = "Copy",
-                            onClick = {
-                                clipboard.setText(androidx.compose.ui.text.AnnotatedString(crashLog))
-                                viewModel.showInfoBanner("Diagnostic trace copied")
+                    Text(
+                        text = "System-Wide Android TV & Mobile Audio Engine • Session 0 Active",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ElectricBlue,
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TvActionButton(
+                        label = "Reset Defaults",
+                        icon = Icons.Default.RestartAlt,
+                        onClick = viewModel::resetDefaults,
+                        tag = "eq_main_reset",
+                    )
+                }
+            }
+
+            // Master Switch Card
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(DeepSurface)
+                    .border(1.5.dp, ElectricBlue.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
+                    .padding(16.dp),
+            ) {
+                TvSwitchRow(
+                    title = "Master Equalizer & Surround Sound",
+                    subtitle = "Applies 10-band EQ, 3D spatializer & bass boost system-wide",
+                    checked = state.audioConfig.enabled,
+                    onCheckedChange = { en ->
+                        viewModel.updateConfig { it.copy(enabled = en) }
+                    },
+                    icon = Icons.Default.Equalizer,
+                    tag = "eq_main_master_switch",
+                )
+            }
+
+            // Acoustic Presets
+            Text(
+                text = "ACOUSTIC PRESETS",
+                style = MaterialTheme.typography.titleMedium,
+                color = TextSecondary,
+            )
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                AudioPreset.entries.forEach { preset ->
+                    TvActionButton(
+                        label = preset.label,
+                        active = state.audioConfig.preset == preset,
+                        onClick = { viewModel.selectPreset(preset) },
+                        tag = "eq_main_preset_${preset.name}",
+                    )
+                }
+            }
+
+            // 3D Surround & Bass
+            Text(
+                text = "SURROUND SOUND & BASS ENHANCEMENT",
+                style = MaterialTheme.typography.titleMedium,
+                color = TextSecondary,
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(DeepSurface)
+                    .border(1.5.dp, SubtleBorder, RoundedCornerShape(16.dp))
+                    .padding(16.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TvSlider(
+                        title = "3D Surround Spatializer",
+                        value = state.audioConfig.surroundStrength.toFloat(),
+                        minValue = 0f,
+                        maxValue = 100f,
+                        step = 5f,
+                        defaultValue = 85f,
+                        valueFormatter = { v -> "${v.roundToInt()}%" },
+                        minLabel = "0%",
+                        maxLabel = "100%",
+                        onValueChange = { v ->
+                            viewModel.updateConfig { it.copy(surroundStrength = v.roundToInt()) }
+                        },
+                        tag = "eq_main_slider_surround",
+                    )
+                    TvSlider(
+                        title = "Mega Bass Boost",
+                        value = state.audioConfig.bassBoostStrength.toFloat(),
+                        minValue = 0f,
+                        maxValue = 100f,
+                        step = 5f,
+                        defaultValue = 75f,
+                        valueFormatter = { v -> "${v.roundToInt()}%" },
+                        minLabel = "0%",
+                        maxLabel = "100%",
+                        onValueChange = { v ->
+                            viewModel.updateConfig { it.copy(bassBoostStrength = v.roundToInt()) }
+                        },
+                        tag = "eq_main_slider_bass",
+                    )
+                }
+            }
+
+            // 10-Band Graphic Equalizer
+            Text(
+                text = "10-BAND GRAPHIC EQUALIZER (-15dB to +15dB)",
+                style = MaterialTheme.typography.titleMedium,
+                color = TextSecondary,
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(DeepSurface)
+                    .border(1.5.dp, SubtleBorder, RoundedCornerShape(16.dp))
+                    .padding(16.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    state.audioConfig.bandGains.forEachIndexed { index, gain ->
+                        val label = bandLabels.getOrNull(index) ?: "Band ${index + 1}"
+                        TvSlider(
+                            title = label,
+                            value = gain,
+                            minValue = -15f,
+                            maxValue = 15f,
+                            step = 0.5f,
+                            defaultValue = 0f,
+                            valueFormatter = { v -> String.format("%+.1f dB", v) },
+                            minLabel = "-15 dB",
+                            maxLabel = "+15 dB",
+                            onValueChange = { newGain ->
+                                viewModel.updateConfig { st ->
+                                    val updated = st.bandGains.toMutableList()
+                                    if (index in updated.indices) {
+                                        updated[index] = newGain
+                                    }
+                                    st.copy(bandGains = updated, preset = AudioPreset.FLAT)
+                                }
                             },
-                            modifier = Modifier.weight(1f),
-                            tag = "crash_diag_copy",
-                        )
-                        com.example.ui.components.TvActionButton(
-                            label = "Dismiss",
-                            active = true,
-                            onClick = viewModel::dismissCrashLog,
-                            modifier = Modifier.weight(1f),
-                            tag = "crash_diag_dismiss",
+                            tag = "eq_main_band_$index",
                         )
                     }
                 }
             }
-        }
 
-        MotionSplashOverlay(
-            visible = showSplash,
-            onDismiss = { showSplash = false },
-        )
+            // Status Banner if any
+            state.banner?.let { msg ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(CardHighlight)
+                        .border(1.5.dp, ElectricBlue, RoundedCornerShape(12.dp))
+                        .padding(14.dp),
+                ) {
+                    Text(text = msg, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                }
+            }
+        }
     }
 }

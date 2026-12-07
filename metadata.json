@@ -1,0 +1,6 @@
+{
+  "name": "Raissa Equalizer",
+  "description": "Master system-wide 10-band audio equalizer, 3D surround spatializer, and bass booster for Android TV and phone.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
